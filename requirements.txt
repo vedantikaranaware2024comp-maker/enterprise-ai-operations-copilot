@@ -1,0 +1,32 @@
+# Core Application & UI
+streamlit==1.65.0
+python-dotenv==1.2.4
+pydantic==2.14.1
+pydantic-settings==2.16.0
+
+# AI & Multi-Agent Orchestration
+langchain-core==1.6.9
+langchain-groq==1.1.3
+langchain-text-splitters==1.1.3
+langgraph==1.2.15
+langgraph-checkpoint==4.3.0
+groq==0.37.1
+
+# RAG & Document Processing
+chromadb==1.5.9
+pypdf==6.20.1
+
+# Database, SQL Security & Analytics
+SQLAlchemy==2.1.10
+sqlglot==30.40.0
+pandas==3.0.6
+numpy==2.5.4
+plotly==7.2.0
+reportlab==5.0.1
+openpyxl==3.1.5
+
+# Security, HTTP & Testing
+bcrypt==5.0.0
+httpx==0.28.1
+pytest==9.2.0
+locust==2.48.0

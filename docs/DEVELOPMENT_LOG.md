@@ -1,0 +1,30 @@
+# Development Log (`docs/DEVELOPMENT_LOG.md`)
+
+Chronological engineering log recording real milestones, observed bugs, and fixes.
+
+---
+
+## 2026-12-14 — Initial Git Upload & Phase 0 Audit
+- Audited all 13 Python scripts, 4 Jupyter notebooks, `Android_guide.pdf`, and original demo CSVs (`employee_details.csv`, `employee_leaves.csv`, `employee_projects.csv`).
+- Identified and removed a hardcoded Groq API key from 5 files prior to initial GitHub commit `9aefce0` (`git log -p --all` verified 0 secrets in history).
+- Created Phase 0 architecture and audit documentation (`PROJECT_AUDIT.md`, `EXISTING_ISSUES.md`, `ARCHITECTURE.md`, `TECH_STACK.md`, `DEVELOPMENT_ROADMAP.md`).
+
+## 2026-12-14 — Phase 1–2: Restructuring, Public Dataset ETL & Configuration
+- Archived obsolete learning scripts and notebooks cleanly under `archive/prototypes/` and `archive/notebooks/`.
+- Installed missing engineering dependencies (`SQLAlchemy`, `sqlglot`, `plotly`, `pytest`, `locust`, `openpyxl`) in Python 3.12 (`mmcoe_env`) and locked `requirements.txt`.
+- Downloaded and inspected 5 public datasets + OpenGov CC0 HR manual (`data/raw/`), uncovering and fixing 806 non-order sheet rows in `superstore_sales.csv` and mixed date/currency formatting in `project_management.csv`.
+- Built `app/core/config.py`, `app/core/logging_utils.py` (secret redaction), and `app/services/llm.py` (Groq + LocalFallback + MockLLM abstraction).
+
+## 2026-12-14 — Phase 3–8: Database, Persistent RAG, LangGraph, Analytics, Workflows, RBAC & UI
+- Implemented normalized SQLAlchemy schema (`app/database/models.py`), read-only connection wrapper (`app/database/session.py`), and `sqlglot` AST SQL validator (`app/database/sql_guard.py`).
+- Seeded 34,000+ relational & analytical records via `scripts/seed_db.py` (`employees=1476`, `projects=97`, `sales_orders=9994`, `supply_chain_shipments=10324`, `customer_tickets=8469`).
+- Built `PersistentRAGPipeline` (`app/rag/pipeline.py`) with SHA-256 deduplication and ChromaDB role boolean metadata filtering; verified 167 chunks ingested with 0 duplicates on re-run and blocked confidential HR doc retrieval for `employee` role.
+- Implemented deterministic Pandas analytics (`app/analytics/metrics.py`), ReportLab PDF generator (`app/analytics/pdf_report.py`), `bcrypt` + HMAC auth/RBAC (`app/auth/security.py`), LangGraph leave workflow (`app/workflows/leave_workflow.py`), 6-agent orchestrator (`app/agents/copilot_graph.py`), and all 16 UI modules (`app/ui/`, `main.py`).
+
+## 2026-12-14 — Phase 9–11: Testing, Calibration, Evaluation & Benchmarking
+- Ran initial 25-case Pytest suite: **22 passed, 3 failed**. Root-caused and fixed:
+  1. LangGraph checkpoint `thread_id` collision on duplicate submission retries in `leave_workflow.py` (fixed using unique per-attempt `thread_id` and strict `snapshot.next == ("human_approval_gate",)` resume check).
+  2. RAG unanswerable false-positive match at distance `0.73` (measured actual ChromaDB distances across 50 RAG cases: answerable max `0.6512`, unanswerable min `0.6183`, calibrated hybrid semantic `max_distance=0.68` + borderline content-token overlap check).
+  3. Relative `AppTest.from_file("main.py")` path resolution in `tests/integration/test_agents_and_workflows.py`.
+- Re-ran Pytest suite: **25/25 passed**.
+- Executed 200-case evaluation suite (`evaluation/runner.py`) and Locust load benchmark (`scripts/locustfile.py`).

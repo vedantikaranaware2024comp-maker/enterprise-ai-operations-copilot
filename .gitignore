@@ -9,6 +9,9 @@
 __pycache__/
 *.py[cod]
 *$py.class
+.pytest_cache/
+.coverage
+htmlcov/
 
 # Virtual environments
 .venv/
@@ -19,7 +22,11 @@ ENV/
 # Jupyter Notebook checkpoints
 .ipynb_checkpoints/
 
-# Vector DB / local cache
+# Runtime storage, databases, vector store & logs
+data/storage/
+*.db
+*.sqlite
+*.sqlite3
 .chroma/
 chroma_db/
 

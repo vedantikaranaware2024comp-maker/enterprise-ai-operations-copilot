@@ -1,14 +1,160 @@
+"""Main Streamlit entry point for the Enterprise AI Operations Copilot."""
 
-from query_generator import query_generator
+from __future__ import annotations
 
-with open("employee_db.csv", "rb") as file:
-    code, answer = query_generator(
-        file,
-        "What is the average salary?"
+import streamlit as st
+
+from app.auth.security import (
+    UserContext,
+    authenticate_user,
+    create_session_token,
+    verify_session_token,
+)
+from app.core.config import Settings, get_settings, validate_startup_config
+from app.core.exceptions import AuthenticationError
+from app.database.etl import seed_database
+from app.rag.pipeline import PersistentRAGPipeline
+from app.ui.pages_admin import (
+    render_audit_logs,
+    render_evaluation_monitoring,
+    render_user_management,
+)
+from app.ui.pages_analytics import (
+    render_customer_insights,
+    render_executive_dashboard,
+    render_financial_analytics,
+    render_hr_analytics,
+    render_operations_analytics,
+    render_project_analytics,
+    render_report_center,
+)
+from app.ui.pages_operations import (
+    render_ai_assistant,
+    render_approval_center,
+    render_database_assistant,
+    render_knowledge_base,
+    render_leave_management,
+)
+
+
+@st.cache_resource
+def _bootstrap_system() -> Settings:
+    settings = get_settings()
+    validate_startup_config(settings)
+    seed_database(settings)
+    rag = PersistentRAGPipeline(settings)
+    if rag.count_chunks() == 0:
+        rag.ingest_directory()
+    return settings
+
+
+def _render_login(settings: Settings) -> None:
+    st.title("Enterprise AI Operations Copilot")
+    st.subheader("Sign In")
+    st.caption(
+        "Server-side authenticated enterprise portal with Role-Based Access Control (Employee, Manager, HR, Administrator)."
     )
 
-print("\nGenerated Code:")
-print(code)
+    cfg_status = validate_startup_config(settings)
+    for err in cfg_status.errors:
+        st.error(err)
+    for warn in cfg_status.warnings:
+        st.info(warn)
 
-print("\nAnswer:")
-print(answer)
+    with st.form("login_form"):
+        username = st.text_input("Username", placeholder="e.g., rahul.sharma, raj.verma, priya.nair, admin.ops")
+        password = st.text_input("Password", type="password")
+        submit = st.form_submit_button("Sign In", type="primary")
+        if submit:
+            try:
+                user_ctx = authenticate_user(username, password, settings)
+                token = create_session_token(user_ctx, settings=settings)
+                st.session_state["session_token"] = token
+                st.rerun()
+            except AuthenticationError as exc:
+                st.error(str(exc))
+
+    with st.expander("Local Development Bootstrap Note"):
+        st.write(
+            "Passwords are never hardcoded in source code. On first database initialization, "
+            "unique bootstrap passwords (if not supplied via `BOOTSTRAP_ADMIN_PASSWORD` / `BOOTSTRAP_DEMO_PASSWORD`) "
+            "are written locally to `data/storage/logs/bootstrap_credentials.txt` (gitignored)."
+        )
+
+
+def _get_authenticated_user(settings: Settings) -> UserContext | None:
+    token = st.session_state.get("session_token")
+    if not token:
+        return None
+    try:
+        return verify_session_token(token, settings=settings)
+    except AuthenticationError:
+        st.session_state.pop("session_token", None)
+        return None
+
+
+def main() -> None:
+    st.set_page_config(
+        page_title="Enterprise AI Operations Copilot",
+        layout="wide",
+        initial_sidebar_state="expanded",
+    )
+    settings = _bootstrap_system()
+    user = _get_authenticated_user(settings)
+
+    if user is None:
+        _render_login(settings)
+        return
+
+    with st.sidebar:
+        st.title("Ops Copilot")
+        st.markdown(f"**User:** {user.display_name}")
+        st.markdown(f"**Role:** `{user.role.upper()}`")
+        if st.button("Sign Out"):
+            st.session_state.pop("session_token", None)
+            st.session_state.pop("assistant_history", None)
+            st.rerun()
+        st.divider()
+
+        nav_items = [
+            ("Executive Dashboard", "view_dashboard"),
+            ("AI Operations Assistant", "use_assistant"),
+            ("Knowledge Base & RAG", "view_knowledge_base"),
+            ("Database Assistant", "query_database"),
+            ("HR & Workforce Analytics", "view_dashboard"),
+            ("Project Analytics", "view_dashboard"),
+            ("Financial Analytics", "view_financial_analytics"),
+            ("Operations Analytics", "view_ops_analytics"),
+            ("Customer Insights", "view_ops_analytics"),
+            ("Report Center", "generate_reports"),
+            ("Leave Management", "manage_own_leaves"),
+            ("Approval Center", "approve_team_leaves"),
+            ("User Management", "manage_users"),
+            ("Audit Logs", "view_audit_logs"),
+            ("Evaluation & Monitoring", "view_evaluation"),
+        ]
+        allowed_pages = [label for label, perm in nav_items if user.has_permission(perm)]
+        choice = st.radio("Navigation", allowed_pages)
+
+    dispatch = {
+        "Executive Dashboard": render_executive_dashboard,
+        "AI Operations Assistant": render_ai_assistant,
+        "Knowledge Base & RAG": render_knowledge_base,
+        "Database Assistant": render_database_assistant,
+        "HR & Workforce Analytics": render_hr_analytics,
+        "Project Analytics": render_project_analytics,
+        "Financial Analytics": render_financial_analytics,
+        "Operations Analytics": render_operations_analytics,
+        "Customer Insights": render_customer_insights,
+        "Report Center": render_report_center,
+        "Leave Management": render_leave_management,
+        "Approval Center": render_approval_center,
+        "User Management": render_user_management,
+        "Audit Logs": render_audit_logs,
+        "Evaluation & Monitoring": render_evaluation_monitoring,
+    }
+    dispatch[choice](user, settings)
+
+
+if __name__ == "__main__":
+    main()

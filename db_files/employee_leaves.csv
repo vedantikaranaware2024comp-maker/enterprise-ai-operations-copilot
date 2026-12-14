@@ -1,6 +1,0 @@
-leave_id,employee_id,leave_type,days,status
-1,101,Casual,2,Approved
-2,102,Sick,3,Approved
-3,101,Sick,1,Pending
-4,103,Casual,4,Approved
-5,105,Earned,2,Rejected
