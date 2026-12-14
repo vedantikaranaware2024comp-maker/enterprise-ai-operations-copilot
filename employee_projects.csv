@@ -1,0 +1,7 @@
+
+project_id,employee_id,project_name,role,status
+P01,101,AI Chatbot,Developer,Ongoing
+P02,102,HR Portal,Tester,Completed
+P03,103,Data Analytics,Analyst,Ongoing
+P04,101,Payroll System,Developer,Completed
+P05,104,Budget Tracker,Manager,Ongoing
