@@ -49,9 +49,14 @@ def _percentile(values: List[float], pct: float) -> float:
     return round(ordered[idx], 2)
 
 
-def run_full_evaluation(settings: Optional[Settings] = None) -> Dict[str, Any]:
+def run_full_evaluation(
+    settings: Optional[Settings] = None,
+    use_live_llm: bool = False,
+) -> Dict[str, Any]:
     """Execute all 200 evaluation cases against the real DB, ChromaDB, and LangGraph stack."""
     cfg = settings or get_settings()
+    if not use_live_llm:
+        cfg = cfg.model_copy(update={"llm_provider": "fallback"})
     if not EVAL_DATASET_PATH.exists():
         EVAL_DATASET_PATH.write_text(json.dumps(build_200_eval_cases(), indent=2), encoding="utf-8")
 

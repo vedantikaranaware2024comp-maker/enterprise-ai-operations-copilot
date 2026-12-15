@@ -6,7 +6,7 @@ import os
 import secrets
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from dotenv import load_dotenv
 from pydantic import Field
@@ -45,7 +45,7 @@ class Settings(BaseSettings):
 
     llm_provider: str = Field(default="auto", alias="LLM_PROVIDER")
     groq_api_key: Optional[str] = Field(default=None, alias="GROQ_API_KEY")
-    groq_model: str = Field(default="llama-3.3-70b-versatile", alias="GROQ_MODEL")
+    groq_model: str = Field(default="openai/gpt-oss-120b", alias="GROQ_MODEL")
     llm_temperature: float = Field(default=0.0, alias="LLM_TEMPERATURE")
     llm_timeout_seconds: int = Field(default=30, alias="LLM_TIMEOUT_SECONDS")
     llm_max_retries: int = Field(default=2, alias="LLM_MAX_RETRIES")
@@ -91,7 +91,36 @@ class Settings(BaseSettings):
             return "groq"
         if mode == "fallback":
             return "fallback"
-        return "groq" if self.has_valid_groq_key() else "fallback"
+        if mode == "auto":
+            return "groq" if self.has_valid_groq_key() else "fallback"
+        return "invalid"
+
+
+DEPRECATED_GROQ_MODELS = {"llama-3.3-70b-versatile", "llama3-70b-8192", "llama3-8b-8192", "mixtral-8x7b-32768"}
+
+
+def get_provider_diagnostics(settings: Optional[Settings] = None) -> Dict[str, Any]:
+    """Return non-sensitive LLM provider and model diagnostics for the UI/logs."""
+    cfg = settings or get_settings()
+    resolved = cfg.resolved_llm_provider()
+    if resolved == "groq":
+        active_model = cfg.groq_model
+    elif resolved == "mock":
+        active_model = "mock-test-llm"
+    elif resolved == "fallback":
+        active_model = "deterministic-rules-v1"
+    else:
+        active_model = "unknown"
+
+    return {
+        "configured_mode": (cfg.llm_provider or "auto").strip().lower(),
+        "active_provider": resolved,
+        "active_model": active_model,
+        "has_groq_key": cfg.has_valid_groq_key(),
+        "is_fallback": resolved in {"fallback", "mock"},
+        "timeout_seconds": cfg.llm_timeout_seconds,
+        "max_retries": cfg.llm_max_retries,
+    }
 
 
 @dataclass
@@ -134,15 +163,27 @@ def validate_startup_config(settings: Optional[Settings] = None, require_live_ll
         errors.append("MAX_AGENT_STEPS must be between 2 and 20.")
 
     provider = cfg.resolved_llm_provider()
-    if provider == "groq" and not cfg.has_valid_groq_key():
-        msg = (
-            "GROQ_API_KEY is missing or still set to a placeholder. "
-            "Generate a key at https://console.groq.com/keys and set it in .env."
+    if provider == "invalid":
+        errors.append(
+            f"Unsupported LLM_PROVIDER '{cfg.llm_provider}'. Allowed: auto, groq, fallback, mock."
         )
-        if require_live_llm:
-            errors.append(msg)
-        else:
-            warnings.append(msg)
+    elif provider == "groq":
+        if not cfg.has_valid_groq_key():
+            msg = (
+                "GROQ_API_KEY is missing or still set to a placeholder. "
+                "Generate a key at https://console.groq.com/keys and set it in .env."
+            )
+            if require_live_llm or (cfg.llm_provider or "").strip().lower() == "groq":
+                errors.append(msg)
+            else:
+                warnings.append(msg)
+        if not (cfg.groq_model or "").strip():
+            errors.append("GROQ_MODEL cannot be empty when Groq provider is selected.")
+        elif cfg.groq_model.strip() in DEPRECATED_GROQ_MODELS:
+            warnings.append(
+                f"Configured GROQ_MODEL '{cfg.groq_model}' is deprecated on Groq; "
+                "recommended model is 'openai/gpt-oss-120b'."
+            )
     elif provider == "fallback":
         msg = (
             "GROQ_API_KEY is not configured; running in deterministic Local Fallback Mode. "

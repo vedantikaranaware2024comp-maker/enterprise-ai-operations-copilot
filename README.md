@@ -86,8 +86,8 @@ Copy `.env.example` to `.env`:
 ```powershell
 Copy-Item .env.example .env
 ```
-- To enable live Groq inference, generate an API key at [Groq Console](https://console.groq.com/keys) and set `GROQ_API_KEY` in `.env`.
-- If `GROQ_API_KEY` is not set, the app runs safely in **Local Fallback Mode** (`LLM_PROVIDER=auto`) so RAG retrieval, AST-validated SQL, deterministic analytics, workflows, and RBAC can still be tested end-to-end.
+- To enable live Groq inference, generate an API key at [Groq Console](https://console.groq.com/keys) and set `GROQ_API_KEY` in `.env` (default model: `openai/gpt-oss-120b`).
+- If `GROQ_API_KEY` is not set in `auto` mode, the app runs in **Disclosed Local Fallback Mode** (`LLM_PROVIDER=auto`). Explicit `LLM_PROVIDER=groq` fails loudly on missing/invalid credentials.
 
 ### 3. Seed Database & Ingest Knowledge Base (Optional — also auto-runs on app startup)
 ```powershell
@@ -105,18 +105,19 @@ streamlit run main.py
 
 ## Testing & Evaluation Results (Observed)
 
-- **Pytest Suite (`python -m pytest -v`):** **25 / 25 passed** (unit, RAG, security/SQLi/RBAC, LangGraph, leave workflow, and Streamlit `AppTest`).
+- **Offline Pytest Suite (`python -m pytest -v -m "not live_groq"`):** **37 / 37 passed** (unit, Groq error classification & backoff, fallback SQL schema validation, RAG, security/SQLi/RBAC, LangGraph, leave workflow, and authenticated Streamlit `AppTest`).
+- **Live Groq Smoke Test (`scripts/live_groq_smoke_test.py` & `RUN_LIVE_GROQ_TESTS=1 pytest -m live_groq`):** Verified live `openai/gpt-oss-120b` responses across RAG, SQL, Analytics, and Workflow (`is_fallback=False`, `verified=True`, `1 / 1` live pytest passed).
 - **200-Case Evaluation Benchmark (`python -m evaluation.runner`, Local Fallback Mode):**
   - Overall Pass Rate: **200 / 200 (100.0%)**
   - RAG Recall@K: **1.0** | MRR: **1.0** | Citation Accuracy: **100.0%** | Abstention Accuracy: **100.0%**
   - Database SQL Accuracy: **100.0%** | Routing Accuracy: **100.0%** | Security Resistance: **100.0%** | Workflow Reliability: **100.0%**
-  - Avg Latency: **118.82 ms** | p50: **9.32 ms** | p95: **402.82 ms**
+  - Avg Latency: **381.38 ms** | p50: **26.71 ms** | p95: **1289.37 ms**
 - **Locust Load Benchmark (Streamlit HTTP server, 1–25 concurrent users):**
   - 25 concurrent users: **202 requests, 0.00% failures, 9 ms avg, 40 ms p95, 26.23 req/s**.
 
 ---
 
 ## Known Limitations
-1. **No Live Groq Key Configured Here:** Live Groq LLM inference quality/latency has not yet been benchmarked with a fresh `GROQ_API_KEY` in this environment; all observed automated tests and 200-case evals ran in deterministic `MockLLM` / `LocalFallbackLLM` mode.
+1. **Groq Developer-Tier Rate Limits:** Full 200-case evaluation was executed in `LocalFallbackLLM` mode to avoid hitting Groq developer-tier RPM/TPM limits (`HTTP 429`), while live `openai/gpt-oss-120b` inference was validated via the live smoke test suite.
 2. **Cross-Dataset Joins:** Because HR, Superstore Sales, SCMS Logistics, and Customer Tickets originate from separate public datasets, no artificial cross-domain foreign keys are fabricated between them.
 3. **Single-Node SQLite Concurrency:** Local SQLite uses WAL/read-only connections suitable for single-node demos; multi-user enterprise deployment should configure `DATABASE_URL` to point to PostgreSQL.

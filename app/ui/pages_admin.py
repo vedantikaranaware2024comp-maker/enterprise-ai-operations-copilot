@@ -18,7 +18,7 @@ from app.auth.security import (
     require_permission,
     update_user_role_or_status,
 )
-from app.core.config import Settings, validate_startup_config
+from app.core.config import Settings, get_provider_diagnostics, validate_startup_config
 from app.core.exceptions import AuthorizationError
 from app.database.models import AuditEvent
 from app.database.session import get_session
@@ -142,10 +142,12 @@ def render_evaluation_monitoring(user: UserContext, settings: Settings) -> None:
 
     st.header("Evaluation & System Monitoring")
     cfg_status = validate_startup_config(settings)
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Active LLM Mode", cfg_status.active_llm_provider)
-    c2.metric("Config Valid", "Yes" if cfg_status.is_valid else "No")
-    c3.metric("SQL Row Cap", settings.sql_max_rows)
+    diag = get_provider_diagnostics(settings)
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Active LLM Provider", diag["active_provider"])
+    c2.metric("Active Model", diag["active_model"])
+    c3.metric("Configured Mode", diag["configured_mode"])
+    c4.metric("Config Valid", "Yes" if cfg_status.is_valid else "No")
 
     for w in cfg_status.warnings:
         st.warning(w)

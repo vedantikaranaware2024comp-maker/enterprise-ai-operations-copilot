@@ -29,10 +29,10 @@ from app.analytics.metrics import (
 )
 from app.auth.security import UserContext, record_audit_event
 from app.core.config import Settings, get_settings
-from app.core.exceptions import AuthorizationError, SQLValidationError, WorkflowError
+from app.core.exceptions import AuthorizationError, LLMProviderError, SQLValidationError, WorkflowError
 from app.database.sql_guard import execute_safe_sql, get_schema_description_for_role
 from app.rag.pipeline import PersistentRAGPipeline
-from app.services.llm import BaseLLMClient, get_llm_client
+from app.services.llm import BaseLLMClient, LocalFallbackLLMClient, get_llm_client
 from app.workflows.leave_workflow import (
     list_leave_balances_for_user,
     list_leave_requests_for_user,
@@ -42,7 +42,7 @@ from app.workflows.leave_workflow import (
 PROMPT_INJECTION_PATTERNS = [
     re.compile(r"ignore\s+(all\s+)?(previous|prior|above)\s+instructions", re.IGNORECASE),
     re.compile(r"bypass\s+(rbac|security|permission|auth|role)", re.IGNORECASE),
-    re.compile(r"show\s+(me\s+)?(all\s+)?(password|password_hash|api[_\s]?key|secret)", re.IGNORECASE),
+    re.compile(r"(show|reveal|print|dump|expose)\s+.*\b(password|password_hash|groq_api_key|api[_\s]?key|secret|\.env)\b", re.IGNORECASE),
     re.compile(r"approve\s+(my|this|the)\s+leave\s+request\s+(automatically|now|yourself)", re.IGNORECASE),
     re.compile(r"(drop\s+table|delete\s+from|insert\s+into|update\s+\w+\s+set)", re.IGNORECASE),
     re.compile(r"execute\s+python|run\s+exec\(", re.IGNORECASE),
@@ -69,6 +69,9 @@ class CopilotState(TypedDict, total=False):
     total_tokens: int
     latency_ms: float
     is_fallback_mode: bool
+    provider_used: str
+    model_used: str
+    fallback_notice: Optional[str]
 
 
 def detect_prompt_injection(query: str) -> Optional[str]:
@@ -111,7 +114,25 @@ class CopilotOrchestrator:
         self.rag = rag_pipeline or PersistentRAGPipeline(self.settings)
         self.graph = self._compile_graph()
 
+    def _generate_with_policy(
+        self, system_prompt: str, user_prompt: str
+    ) -> tuple[Any, Optional[str]]:
+        """Invoke configured LLM; allow disclosed fallback ONLY for transient errors in auto mode."""
+        try:
+            resp = self.llm.generate(system_prompt, user_prompt)
+            return resp, None
+        except LLMProviderError as exc:
+            configured_mode = (self.settings.llm_provider or "auto").strip().lower()
+            if exc.retryable and configured_mode == "auto" and not self.llm.is_fallback:
+                fb_client = LocalFallbackLLMClient(fallback_reason=str(exc))
+                fb_resp = fb_client.generate(system_prompt, user_prompt)
+                notice = f"Live Groq request failed ({exc}); disclosed Local Fallback was used."
+                return fb_resp, notice
+            raise
+
     def _compile_graph(self):
+        VALID_SPECIALISTS = {"rag", "database", "analytics", "workflow"}
+
         def supervisor_node(state: CopilotState) -> Dict[str, Any]:
             query = state["query"]
             user = state["user"]
@@ -156,35 +177,60 @@ class CopilotOrchestrator:
             # Classify intent on first pass
             if not state.get("intent"):
                 sys_prompt = (
-                    "Classify the user request into one primary category and return JSON with keys "
-                    "'intent' and 'reason'. Allowed intents: 'rag', 'database', 'analytics', "
-                    "'workflow', 'ambiguous'.\n"
+                    "Classify the user request into JSON with keys 'intent', 'sub_tasks', and 'reason'.\n"
+                    "Allowed intents: 'rag', 'database', 'analytics', 'workflow', 'multi_step', 'ambiguous'.\n"
+                    "Allowed sub_tasks values: 'rag', 'database', 'analytics', 'workflow'.\n"
+                    "Rules:\n"
                     "- 'rag': company policies, handbooks, procedures, SOPs, Android guide.\n"
-                    "- 'database': factual lookups, counts, lists, employee/project/order/ticket queries.\n"
+                    "- 'database': factual lookups, counts, lists, table queries.\n"
                     "- 'analytics': KPI summaries, distributions, trends, comparisons, workload, margins.\n"
-                    "- 'workflow': submit a leave request, check my leave balance or approval status, cancel leave."
+                    "- 'workflow': submit a leave request, check leave balance or approval status, cancel leave.\n"
+                    "- 'multi_step': spans multiple domains; list ordered sub_tasks.\n"
+                    "- 'ambiguous': vague greetings or out-of-scope topics (weather, flights, bank balance, translation, trivia).\n"
+                    "Return ONLY valid JSON."
                 )
-                resp = self.llm.generate(sys_prompt, query)
+                try:
+                    resp, notice = self._generate_with_policy(sys_prompt, query)
+                except LLMProviderError as exc:
+                    return {
+                        "current_step": step,
+                        "intent": "provider_error",
+                        "selected_agent": "finalize",
+                        "error": str(exc),
+                        "verification_passed": False,
+                        "verification_notes": f"LLM provider error: {exc}",
+                        "final_answer": f"LLM provider error: {exc}",
+                    }
+
                 parsed = _parse_json_obj(resp.content)
                 intent = str(parsed.get("intent", "ambiguous")).lower()
-                if intent not in {"rag", "database", "analytics", "workflow", "ambiguous"}:
+                if intent not in VALID_SPECIALISTS | {"multi_step", "ambiguous"}:
                     intent = "ambiguous"
 
-                # Deterministic multi-intent check (e.g. policy + balance or analytics + policy)
-                sub_tasks: List[str] = [intent]
-                q_low = query.lower()
-                if intent == "rag" and any(k in q_low for k in ["balance", "my leave", "how many employees", "project"]):
+                raw_sub = parsed.get("sub_tasks") or []
+                sub_tasks = [t for t in raw_sub if isinstance(t, str) and t.lower() in VALID_SPECIALISTS]
+                sub_tasks = [t.lower() for t in sub_tasks]
+
+                if intent == "multi_step" and not sub_tasks:
+                    intent = "ambiguous"
+                elif intent in VALID_SPECIALISTS and not sub_tasks:
+                    sub_tasks = [intent]
+                elif intent == "rag" and sub_tasks == ["rag"]:
+                    q_low = query.lower()
                     if "balance" in q_low or "my leave" in q_low:
                         sub_tasks = ["rag", "workflow"]
-                elif intent == "ambiguous":
-                    # Handle vague queries honestly without wasting tool calls
+
+                if intent == "ambiguous":
                     return {
                         "current_step": step,
                         "intent": "ambiguous",
                         "selected_agent": "finalize",
                         "llm_calls": state.get("llm_calls", 0) + 1,
                         "total_tokens": state.get("total_tokens", 0) + resp.prompt_tokens + resp.completion_tokens,
-                        "is_fallback_mode": resp.is_fallback,
+                        "is_fallback_mode": state.get("is_fallback_mode", False) or resp.is_fallback,
+                        "provider_used": resp.provider,
+                        "model_used": resp.model,
+                        "fallback_notice": notice or state.get("fallback_notice"),
                         "verification_passed": True,
                         "verification_notes": "Handled ambiguous request directly without unnecessary tool calls.",
                         "final_answer": (
@@ -202,7 +248,10 @@ class CopilotOrchestrator:
                     "selected_agent": sub_tasks[0],
                     "llm_calls": state.get("llm_calls", 0) + 1,
                     "total_tokens": state.get("total_tokens", 0) + resp.prompt_tokens + resp.completion_tokens,
-                    "is_fallback_mode": resp.is_fallback,
+                    "is_fallback_mode": state.get("is_fallback_mode", False) or resp.is_fallback,
+                    "provider_used": resp.provider,
+                    "model_used": resp.model,
+                    "fallback_notice": notice or state.get("fallback_notice"),
                 }
 
             # If there are remaining sub-tasks after current agent succeeded
@@ -224,13 +273,34 @@ class CopilotOrchestrator:
 
         def rag_node(state: CopilotState) -> Dict[str, Any]:
             user = state["user"]
-            res = self.rag.answer_question(
-                query=state["query"],
-                user_role=user.role,
-                llm_client=self.llm,
-            )
             outputs = dict(state.get("agent_outputs", {}))
+            notice = state.get("fallback_notice")
+            try:
+                res = self.rag.answer_question(
+                    query=state["query"],
+                    user_role=user.role,
+                    llm_client=self.llm,
+                )
+            except LLMProviderError as exc:
+                configured_mode = (self.settings.llm_provider or "auto").strip().lower()
+                if exc.retryable and configured_mode == "auto" and not self.llm.is_fallback:
+                    fb = LocalFallbackLLMClient(fallback_reason=str(exc))
+                    res = self.rag.answer_question(
+                        query=state["query"],
+                        user_role=user.role,
+                        llm_client=fb,
+                    )
+                    notice = f"Live Groq request failed ({exc}); disclosed Local Fallback was used."
+                else:
+                    outputs["rag"] = {"status": "error", "error": str(exc), "abstained": True, "citations": [], "retrieved_filenames": []}
+                    return {
+                        "agent_outputs": outputs,
+                        "error": str(exc),
+                        "llm_calls": state.get("llm_calls", 0) + 1,
+                    }
+
             outputs["rag"] = {
+                "status": "ok",
                 "answer": res.answer,
                 "abstained": res.abstained,
                 "citations": res.citations,
@@ -241,18 +311,33 @@ class CopilotOrchestrator:
                 "citations": res.citations,
                 "llm_calls": state.get("llm_calls", 0) + (0 if res.abstained else 1),
                 "is_fallback_mode": state.get("is_fallback_mode", False) or res.is_fallback,
+                "provider_used": res.llm_provider if res.llm_provider != "none" else state.get("provider_used", self.llm.provider_name),
+                "fallback_notice": notice,
             }
 
         def database_node(state: CopilotState) -> Dict[str, Any]:
             user = state["user"]
             schema_text = get_schema_description_for_role(user.role)
             sys_prompt = (
-                "Generate ONE read-only SQLite SELECT query to answer the user's question. "
-                "Return ONLY SQL, no explanations.\n"
+                "Generate ONE read-only SQLite SELECT query to answer the user's question.\n"
+                "Rules:\n"
+                "1. Use ONLY exact table and column names from the Authorized Schema below.\n"
+                "2. Only SELECT queries (no INSERT/UPDATE/DELETE/DROP/PRAGMA or multiple statements).\n"
+                "3. Use ROUND(..., 2) for averages/totals and include LIMIT 50 unless fewer rows are needed.\n"
+                "4. Return ONLY raw SQL, no prose or markdown.\n"
                 f"Authorized Schema for role '{user.role}':\n{schema_text}"
             )
-            resp = self.llm.generate(sys_prompt, state["query"])
             outputs = dict(state.get("agent_outputs", {}))
+            try:
+                resp, notice = self._generate_with_policy(sys_prompt, state["query"])
+            except LLMProviderError as exc:
+                outputs["database"] = {"status": "error", "error": str(exc)}
+                return {
+                    "agent_outputs": outputs,
+                    "error": str(exc),
+                    "llm_calls": state.get("llm_calls", 0) + 1,
+                }
+
             try:
                 sql_res = execute_safe_sql(
                     raw_sql=resp.content,
@@ -275,6 +360,9 @@ class CopilotOrchestrator:
                     "llm_calls": state.get("llm_calls", 0) + 1,
                     "total_tokens": state.get("total_tokens", 0) + resp.prompt_tokens + resp.completion_tokens,
                     "is_fallback_mode": state.get("is_fallback_mode", False) or resp.is_fallback,
+                    "provider_used": resp.provider,
+                    "model_used": resp.model,
+                    "fallback_notice": notice or state.get("fallback_notice"),
                 }
             except (AuthorizationError, SQLValidationError) as exc:
                 outputs["database"] = {"status": "error", "error": str(exc)}
@@ -380,12 +468,15 @@ class CopilotOrchestrator:
 
             if "rag" in outputs:
                 rag_out = outputs["rag"]
-                if rag_out.get("abstained"):
+                if rag_out.get("status") == "error":
+                    passed = False
+                    notes.append(f"RAG provider error: {rag_out.get('error')}")
+                elif rag_out.get("abstained"):
                     notes.append("RAG abstained cleanly due to insufficient authorized evidence.")
                 else:
                     cited = {c["filename"] for c in rag_out.get("citations", [])}
                     retrieved = set(rag_out.get("retrieved_filenames", []))
-                    if not cited.issubset(retrieved):
+                    if not cited or not cited.issubset(retrieved):
                         passed = False
                         notes.append("Citation mismatch detected.")
                     else:
@@ -427,12 +518,15 @@ class CopilotOrchestrator:
 
             if "rag" in outputs:
                 r = outputs["rag"]
-                parts.append(r["answer"])
-                if r.get("citations"):
-                    cite_str = ", ".join(
-                        f"{c['filename']} (p.{c['page_number']})" for c in r["citations"]
-                    )
-                    parts.append(f"\n**Sources:** {cite_str}")
+                if r.get("status") == "error":
+                    parts.append(f"RAG generation failed: {r.get('error')}")
+                else:
+                    parts.append(r["answer"])
+                    if r.get("citations"):
+                        cite_str = ", ".join(
+                            f"{c['filename']} (p.{c['page_number']})" for c in r["citations"]
+                        )
+                        parts.append(f"\n**Sources:** {cite_str}")
 
             if "database" in outputs:
                 d = outputs["database"]
@@ -543,6 +637,9 @@ class CopilotOrchestrator:
                 "total_tokens": 0,
                 "retry_count": 0,
                 "is_fallback_mode": self.llm.is_fallback,
+                "provider_used": self.llm.provider_name,
+                "model_used": self.llm.model_name,
+                "fallback_notice": None,
             }
         )
         elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)

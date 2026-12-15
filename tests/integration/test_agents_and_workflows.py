@@ -100,3 +100,54 @@ def test_streamlit_app_renders_login_screen(isolated_settings) -> None:
     at.run()
     assert not at.exception
     assert any("Enterprise AI Operations Copilot" in t.value for t in at.title)
+
+
+def test_streamlit_authenticated_pages_and_assistant(
+    isolated_settings, seeded_rag, user_contexts, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import streamlit as st
+    from streamlit.testing.v1 import AppTest
+    from app.auth.security import create_session_token
+    from app.core.config import BASE_DIR
+
+    monkeypatch.setenv("LLM_PROVIDER", "fallback")
+    monkeypatch.setenv("GROQ_API_KEY", "")
+    monkeypatch.setenv("DATABASE_URL", isolated_settings.database_url)
+    monkeypatch.setenv("CHROMA_PERSIST_DIR", isolated_settings.chroma_persist_dir)
+    monkeypatch.setenv("CHROMA_COLLECTION_NAME", isolated_settings.chroma_collection_name)
+    monkeypatch.setenv("LOG_DIR", isolated_settings.log_dir)
+    monkeypatch.setenv("SESSION_SECRET", isolated_settings.session_secret)
+    st.cache_resource.clear()
+
+    hr = user_contexts["hr"]
+    token = create_session_token(hr, settings=isolated_settings)
+
+    at = AppTest.from_file(str(BASE_DIR / "main.py"), default_timeout=25)
+    at.session_state["session_token"] = token
+    at.run()
+    assert not at.exception
+    assert any("Executive Operations Dashboard" in h.value for h in at.header)
+
+    # Navigate to AI Operations Assistant and run a representative query
+    at.sidebar.radio[0].set_value("AI Operations Assistant").run()
+    assert not at.exception
+    assert any("AI Operations Assistant" in h.value for h in at.header)
+    at.chat_input[0].set_value("How many projects are currently In Progress?").run()
+    assert not at.exception
+    assert any("Database Query Result" in m.value for m in at.markdown)
+
+    # Navigate to Knowledge Base & RAG
+    at.sidebar.radio[0].set_value("Knowledge Base & RAG").run()
+    assert not at.exception
+    at.text_input[0].set_value("Casual Leave").run()
+    next(b for b in at.button if "Search Knowledge Base" in b.label).click().run()
+    assert not at.exception
+    assert any("Source Citations" in s.value for s in at.subheader)
+
+    # Navigate to Database Assistant
+    at.sidebar.radio[0].set_value("Database Assistant").run()
+    assert not at.exception
+    at.text_input[0].set_value("Show project counts").run()
+    next(b for b in at.button if "Generate & Run Safe SQL" in b.label).click().run()
+    assert not at.exception
+    assert any("projects" in c.value for c in at.code)

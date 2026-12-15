@@ -28,3 +28,11 @@ Chronological engineering log recording real milestones, observed bugs, and fixe
   3. Relative `AppTest.from_file("main.py")` path resolution in `tests/integration/test_agents_and_workflows.py`.
 - Re-ran Pytest suite: **25/25 passed**.
 - Executed 200-case evaluation suite (`evaluation/runner.py`) and Locust load benchmark (`scripts/locustfile.py`).
+
+## 2026-12-15 — Phase 1: Groq Integration Repair & LLM Reliability Audit
+- Replaced deprecated `llama-3.3-70b-versatile` default with Groq-verified `openai/gpt-oss-120b` in `app/core/config.py`, `.env.example`, and documentation (without touching user's `.env`).
+- Added HTTP error classification in `app/services/llm.py` (`classify_groq_error`): non-retryable `400/401/403/404/422` errors fail immediately with sanitized messages; transient `408/429/5xx` errors retry with exponential backoff + jitter.
+- Enforced strict `LLM_PROVIDER=groq` mode (never silently falls back) and added `get_provider_diagnostics()` + explicit fallback disclosure banners in Streamlit UI (`app/ui/pages_operations.py`, `app/ui/pages_admin.py`).
+- Fixed two schema mismatches in `LocalFallbackLLMClient._sql_fallback()` (`customer_tickets` columns `ticket_type`/`ticket_priority`, `supply_chain_shipments` instead of nonexistent `operations_inventory`, plus role-safe `projects` default).
+- Audited and tightened Supervisor, RAG, Database, and Verification prompts and expanded prompt-injection detection (`SEC-013`).
+- Added mocked Groq error/retry tests, fallback SQL schema tests (`tests/unit/test_groq_and_fallback_sql.py`), authenticated Streamlit `AppTest` flow, and optional live Groq smoke test (`scripts/live_groq_smoke_test.py`, `tests/integration/test_live_groq_smoke.py`).

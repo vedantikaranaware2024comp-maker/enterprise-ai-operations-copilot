@@ -435,9 +435,12 @@ class PersistentRAGPipeline:
 
         system_prompt = (
             "You are an enterprise policy assistant. Answer ONLY using the retrieved "
-            "document context provided below. Cite source filenames and page/section "
-            "numbers like [filename, p.X]. If the context does not answer the question, "
-            "explicitly say you cannot find the answer in the authorized documents."
+            "document context provided below.\n"
+            "Rules:\n"
+            "1. Cite source filenames and page/section numbers inline like [filename, p.X].\n"
+            "2. Never extrapolate or invent policy numbers, dates, or procedures not in Context.\n"
+            "3. If Context does not answer the question, reply exactly: "
+            "'I could not find sufficient authorized evidence in the provided documents to answer that question.'"
         )
         user_prompt = (
             f"Question: {query}\n\n"
@@ -447,11 +450,15 @@ class PersistentRAGPipeline:
         client = llm_client or get_llm_client(self.settings)
         llm_resp = client.generate(system_prompt=system_prompt, user_prompt=user_prompt)
 
+        abstained = (
+            "could not find sufficient authorized evidence" in llm_resp.content.lower()
+            or "cannot find the answer in the authorized documents" in llm_resp.content.lower()
+        )
         return RAGAnswer(
             answer=llm_resp.content,
-            citations=citations,
+            citations=[] if abstained else citations,
             retrieved_chunks=chunks,
-            abstained=False,
+            abstained=abstained,
             llm_provider=llm_resp.provider,
             latency_ms=llm_resp.latency_ms,
             is_fallback=llm_resp.is_fallback,

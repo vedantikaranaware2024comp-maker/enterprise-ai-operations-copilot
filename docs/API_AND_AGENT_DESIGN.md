@@ -2,8 +2,8 @@
 
 ## 1. Provider-Agnostic LLM Service (`app/services/llm.py`)
 All LLM calls flow through `BaseLLMClient.generate(system_prompt, user_prompt) -> LLMResponse`:
-- **`GroqLLMClient`**: Uses `langchain_groq.ChatGroq` with `timeout=LLM_TIMEOUT_SECONDS` and bounded retries (`LLM_MAX_RETRIES`), tracking token usage and latency.
-- **`LocalFallbackLLMClient`**: Deterministic offline fallback activated explicitly when `GROQ_API_KEY` is unconfigured (`LLM_PROVIDER=auto` without key) or `LLM_PROVIDER=fallback`. Always marks `is_fallback=True` and never fabricates company policy answers.
+- **`GroqLLMClient`**: Uses `langchain_groq.ChatGroq` targeting `openai/gpt-oss-120b` with `timeout=LLM_TIMEOUT_SECONDS`, immediate fast-fail on non-retryable HTTP `400/401/403/404/422` errors, and exponential backoff with jitter on transient `429/408/5xx` errors. Never exposes API keys in error messages.
+- **`LocalFallbackLLMClient`**: Deterministic offline fallback activated when no live key is configured (`LLM_PROVIDER=auto` without key), `LLM_PROVIDER=fallback`, or explicitly disclosed during transient `auto`-mode runtime failures. Explicit `LLM_PROVIDER=groq` never silently falls back.
 - **`MockLLMClient`**: Test double for fast offline Pytest runs (`LLM_PROVIDER=mock`).
 
 ---

@@ -11,8 +11,8 @@ import streamlit as st
 
 from app.agents.copilot_graph import CopilotOrchestrator
 from app.auth.security import UserContext, record_audit_event, require_permission
-from app.core.config import Settings
-from app.core.exceptions import AuthorizationError, CopilotError, SQLValidationError, WorkflowError
+from app.core.config import Settings, get_provider_diagnostics
+from app.core.exceptions import AuthorizationError, CopilotError, LLMProviderError, SQLValidationError, WorkflowError
 from app.database.sql_guard import execute_safe_sql, get_schema_description_for_role
 from app.rag.pipeline import PersistentRAGPipeline
 from app.services.llm import get_llm_client
@@ -28,14 +28,20 @@ from app.workflows.leave_workflow import (
 def render_ai_assistant(user: UserContext, settings: Settings) -> None:
     require_permission(user, "use_assistant")
     st.header("AI Operations Assistant (LangGraph Multi-Agent)")
-    llm = get_llm_client(settings)
+    diag = get_provider_diagnostics(settings)
+    try:
+        llm = get_llm_client(settings)
+    except LLMProviderError as exc:
+        st.error(f"LLM configuration error ({diag['configured_mode']} mode): {exc}")
+        return
+
     if llm.is_fallback:
-        st.info(
-            "Running in **Local Fallback Mode** (no live `GROQ_API_KEY` set in `.env`). "
-            "Routing, RAG retrieval, AST-validated SQL, deterministic analytics, and verification still run end-to-end."
+        st.warning(
+            f"Running in **Disclosed Fallback Mode** (`{llm.provider_name}` / `{llm.model_name}`): "
+            f"{llm.fallback_reason or 'No live GROQ_API_KEY configured.'}"
         )
     else:
-        st.success(f"Connected to live LLM provider: `{llm.provider_name}` ({llm.model_name})")
+        st.success(f"Connected to live LLM provider: `{llm.provider_name}` (model: `{llm.model_name}`)")
 
     with st.expander("Example Enterprise Queries"):
         st.markdown(
@@ -67,12 +73,19 @@ def render_ai_assistant(user: UserContext, settings: Settings) -> None:
             res = orchestrator.run(prompt, user)
 
         answer = res.get("final_answer", "No response generated.")
+        fallback_notice = res.get("fallback_notice")
         meta = (
+            f"Provider: `{res.get('provider_used', llm.provider_name)}` (`{res.get('model_used', llm.model_name)}`) | "
             f"Intent: `{res.get('intent')}` | Verified: `{res.get('verification_passed')}` "
             f"| Notes: {res.get('verification_notes', '')} | Latency: `{res.get('latency_ms', 0)} ms`"
         )
         with st.chat_message("assistant"):
-            st.markdown(answer)
+            if fallback_notice:
+                st.warning(fallback_notice)
+            if res.get("error") and res.get("intent") == "provider_error":
+                st.error(answer)
+            else:
+                st.markdown(answer)
             st.caption(meta)
 
         st.session_state["assistant_history"].append(
@@ -84,25 +97,36 @@ def render_knowledge_base(user: UserContext, settings: Settings) -> None:
     require_permission(user, "view_knowledge_base")
     st.header("Enterprise Knowledge Base & Persistent RAG")
     rag = PersistentRAGPipeline(settings)
-    llm = get_llm_client(settings)
+    try:
+        llm = get_llm_client(settings)
+    except LLMProviderError as exc:
+        st.error(f"LLM initialization error: {exc}")
+        return
 
     st.caption(
         f"Persistent ChromaDB chunks indexed: **{rag.count_chunks()}** | "
-        f"Retrieval strictly filtered to role: `{user.role}`."
+        f"Role filter: `{user.role}` | Provider: `{llm.provider_name}` (`{llm.model_name}`)."
     )
 
     query = st.text_input("Search company policies, handbooks, and SOPs")
     if st.button("Search Knowledge Base", type="primary") and query.strip():
         with st.spinner("Retrieving authorized passages..."):
-            ans = rag.answer_question(query=query, user_role=user.role, llm_client=llm)
-        if ans.abstained:
-            st.warning(ans.answer)
-        else:
-            st.markdown(ans.answer)
-            st.subheader("Source Citations & Evidence")
-            for ch in ans.retrieved_chunks:
-                with st.expander(f"{ch.filename} — Section/Page {ch.page_number} (distance: {ch.distance})"):
-                    st.write(ch.text)
+            try:
+                ans = rag.answer_question(query=query, user_role=user.role, llm_client=llm)
+            except LLMProviderError as exc:
+                st.error(f"LLM generation failed: {exc}")
+                ans = None
+        if ans is not None:
+            if ans.is_fallback:
+                st.info("Answer generated using disclosed Local Fallback summarizer.")
+            if ans.abstained:
+                st.warning(ans.answer)
+            else:
+                st.markdown(ans.answer)
+                st.subheader("Source Citations & Evidence")
+                for ch in ans.retrieved_chunks:
+                    with st.expander(f"{ch.filename} — Section/Page {ch.page_number} (distance: {ch.distance})"):
+                        st.write(ch.text)
 
     st.divider()
     st.subheader("Indexed Document Registry")
@@ -178,14 +202,21 @@ def render_database_assistant(user: UserContext, settings: Settings) -> None:
     if mode == "Natural Language -> SQL":
         nl_q = st.text_input("Ask a data question (e.g., 'Count projects by overall health')")
         if st.button("Generate & Run Safe SQL", type="primary") and nl_q.strip():
-            llm = get_llm_client(settings)
-            schema_txt = get_schema_description_for_role(user.role)
-            sys_prompt = (
-                "Generate ONE read-only SQLite SELECT query. Return ONLY SQL.\n"
-                f"Schema for role '{user.role}':\n{schema_txt}"
-            )
-            resp = llm.generate(sys_prompt, nl_q)
-            st.session_state["last_sql_input"] = resp.content
+            try:
+                llm = get_llm_client(settings)
+                schema_txt = get_schema_description_for_role(user.role)
+                sys_prompt = (
+                    "Generate ONE read-only SQLite SELECT query using exact table/column names. "
+                    "Return ONLY raw SQL.\n"
+                    f"Schema for role '{user.role}':\n{schema_txt}"
+                )
+                resp = llm.generate(sys_prompt, nl_q)
+                st.session_state["last_sql_input"] = resp.content
+                if resp.is_fallback:
+                    st.info("SQL generated in disclosed Local Fallback Mode.")
+            except LLMProviderError as exc:
+                st.error(f"SQL generation failed: {exc}")
+                return
     else:
         default_sql = "SELECT status, COUNT(*) AS project_count FROM projects GROUP BY status"
         st.session_state["last_sql_input"] = st.text_area(
