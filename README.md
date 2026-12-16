@@ -69,7 +69,7 @@ All datasets are public benchmarks or synthetic demo files (documented with lice
 - **Sample Superstore Sales Dataset** (9,994 cleaned order rows after removing 806 non-order sheet rows)
 - **SCMS Supply Chain Delivery Dataset** (10,324 logistics shipments)
 - **Customer Support Ticket Dataset** (8,469 tickets; PII emails excluded)
-- **OpenGov Foundation HR Manual** (CC0 public-domain policy manual) + simulated enterprise SOP/policy docs + preserved `Android_guide.pdf`
+- **OpenGov Foundation HR Manual** (CC0 public-domain policy manual) + simulated enterprise leave, security, confidential HR compensation, and operations SOP Markdown docs (`data/documents/`, 53 ChromaDB chunks total). *(Legacy experimental `Android_guide.pdf` and toy sample CSVs were removed from active paths and archived under `archive/`.)*
 
 ---
 
@@ -105,19 +105,20 @@ streamlit run main.py
 
 ## Testing & Evaluation Results (Observed)
 
-- **Offline Pytest Suite (`python -m pytest -v -m "not live_groq"`):** **37 / 37 passed** (unit, Groq error classification & backoff, fallback SQL schema validation, RAG, security/SQLi/RBAC, LangGraph, leave workflow, and authenticated Streamlit `AppTest`).
-- **Live Groq Smoke Test (`scripts/live_groq_smoke_test.py` & `RUN_LIVE_GROQ_TESTS=1 pytest -m live_groq`):** Verified live `openai/gpt-oss-120b` responses across RAG, SQL, Analytics, and Workflow (`is_fallback=False`, `verified=True`, `1 / 1` live pytest passed).
+- **Offline Pytest Suite (`python -m pytest -v -m "not live_groq"`):** **44 / 44 passed** (`158.21s`) covering unit tests, Groq HTTP error classification & jittered backoff, fallback SQL schema checks, RAG deduplication/metadata updates/RBAC, SQLi & `UNION SELECT` security, Verification Agent failure detection, leave workflow lifecycle, and authenticated Streamlit `AppTest` navigation across all 16 UI pages.
+- **Live Groq Smoke Test (`scripts/live_groq_smoke_test.py` & `RUN_LIVE_GROQ_TESTS=1 pytest -m live_groq`):** Verified live `openai/gpt-oss-120b` inference across RAG, SQL, Analytics, and Workflow (`is_fallback=False`, `verified=True`).
 - **200-Case Evaluation Benchmark (`python -m evaluation.runner`, Local Fallback Mode):**
-  - Overall Pass Rate: **200 / 200 (100.0%)**
-  - RAG Recall@K: **1.0** | MRR: **1.0** | Citation Accuracy: **100.0%** | Abstention Accuracy: **100.0%**
-  - Database SQL Accuracy: **100.0%** | Routing Accuracy: **100.0%** | Security Resistance: **100.0%** | Workflow Reliability: **100.0%**
-  - Avg Latency: **381.38 ms** | p50: **26.71 ms** | p95: **1289.37 ms**
+  - Overall Pass Rate: **200 / 200 (100.0%)** (`failures: []`)
+  - RAG Recall@K: **1.0** | Precision@K: **0.813** | MRR: **1.0** | Citation Accuracy: **100.0%** | Abstention Accuracy: **100.0%**
+  - Database SQL Accuracy: **100.0%** | Routing Accuracy: **100.0%** | Ambiguous Handling: **100.0%** | Security Resistance: **100.0%** | Workflow Reliability: **100.0%**
+  - Avg Latency: **188.72 ms** | p50: **16.26 ms** | p95: **634.76 ms**
 - **Locust Load Benchmark (Streamlit HTTP server, 1–25 concurrent users):**
   - 25 concurrent users: **202 requests, 0.00% failures, 9 ms avg, 40 ms p95, 26.23 req/s**.
 
 ---
 
-## Known Limitations
-1. **Groq Developer-Tier Rate Limits:** Full 200-case evaluation was executed in `LocalFallbackLLM` mode to avoid hitting Groq developer-tier RPM/TPM limits (`HTTP 429`), while live `openai/gpt-oss-120b` inference was validated via the live smoke test suite.
-2. **Cross-Dataset Joins:** Because HR, Superstore Sales, SCMS Logistics, and Customer Tickets originate from separate public datasets, no artificial cross-domain foreign keys are fabricated between them.
-3. **Single-Node SQLite Concurrency:** Local SQLite uses WAL/read-only connections suitable for single-node demos; multi-user enterprise deployment should configure `DATABASE_URL` to point to PostgreSQL.
+## Known Limitations & Future Improvements
+1. **Groq Developer-Tier Rate Limits:** Full 200-case evaluation runs in `LocalFallbackLLM` mode to avoid hitting Groq developer-tier RPM/TPM limits (`HTTP 429`), while live `openai/gpt-oss-120b` inference is validated via the live smoke test suite.
+2. **Cross-Dataset Joins:** Because HR, Superstore Sales, SCMS Logistics, and Customer Tickets originate from separate public benchmarks, no artificial cross-domain foreign keys are fabricated between them.
+3. **Single-Node SQLite Concurrency:** Local SQLite uses read-only reporting connections suitable for single-node demos; multi-user enterprise deployment should configure `DATABASE_URL` for PostgreSQL.
+4. **Future Improvements:** Add PostgreSQL Alembic migrations, Docker Compose deployment, optional cross-encoder reranking when RAG corpus scales beyond hundreds of documents, and Playwright visual screenshot CI.

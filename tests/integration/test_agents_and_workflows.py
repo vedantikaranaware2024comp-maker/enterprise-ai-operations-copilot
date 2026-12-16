@@ -39,6 +39,56 @@ def test_langgraph_multi_agent_routing_and_verification(isolated_settings, seede
     assert amb_res["llm_calls"] == 1
 
 
+def test_verification_agent_marks_failures_false(isolated_settings, seeded_rag, user_contexts) -> None:
+    from app.services.llm import MockLLMClient
+
+    emp = user_contexts["employee"]
+    hr = user_contexts["hr"]
+
+    # 1. Database authorization failure -> verification_passed MUST be False
+    def _bad_sql_responder(sys_p: str, _u: str) -> str:
+        if "classify the user request" in sys_p.lower():
+            return '{"intent": "database", "sub_tasks": ["database"], "reason": "test"}'
+        return "SELECT monthly_income FROM employees"
+
+    orch_db = CopilotOrchestrator(
+        settings=isolated_settings,
+        llm_client=MockLLMClient(_bad_sql_responder),
+        rag_pipeline=seeded_rag,
+    )
+    db_fail = orch_db.run("Show employee monthly income", emp)
+    assert db_fail["verification_passed"] is False
+    assert "failed" in db_fail["verification_notes"].lower()
+
+    # 2. Analytics authorization failure (employee requesting financial analytics) -> False
+    def _an_responder(sys_p: str, _u: str) -> str:
+        return '{"intent": "analytics", "sub_tasks": ["analytics"], "reason": "test"}'
+
+    orch_an = CopilotOrchestrator(
+        settings=isolated_settings,
+        llm_client=MockLLMClient(_an_responder),
+        rag_pipeline=seeded_rag,
+    )
+    an_fail = orch_an.run("Show financial revenue analytics", emp)
+    assert an_fail["verification_passed"] is False
+    assert "failed" in an_fail["verification_notes"].lower()
+
+    # 3. RAG invented citation -> verification_passed MUST be False
+    def _fake_cite_responder(sys_p: str, _u: str) -> str:
+        if "classify the user request" in sys_p.lower():
+            return '{"intent": "rag", "sub_tasks": ["rag"], "reason": "test"}'
+        return "Employees get 99 days of leave [invented_secret_policy.pdf, p.1]."
+
+    orch_rag = CopilotOrchestrator(
+        settings=isolated_settings,
+        llm_client=MockLLMClient(_fake_cite_responder),
+        rag_pipeline=seeded_rag,
+    )
+    rag_fail = orch_rag.run("How many days of Casual Leave do employees get?", hr)
+    assert rag_fail["verification_passed"] is False
+    assert "citation verification failed" in rag_fail["verification_notes"].lower()
+
+
 def test_human_approved_leave_workflow_lifecycle(isolated_settings, user_contexts) -> None:
     emp = user_contexts["employee"]
     mgr = user_contexts["manager"]
@@ -151,3 +201,44 @@ def test_streamlit_authenticated_pages_and_assistant(
     next(b for b in at.button if "Generate & Run Safe SQL" in b.label).click().run()
     assert not at.exception
     assert any("projects" in c.value for c in at.code)
+
+
+def test_streamlit_all_admin_and_analytics_pages_render(
+    isolated_settings, seeded_rag, user_contexts, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import streamlit as st
+    from streamlit.testing.v1 import AppTest
+    from app.auth.security import create_session_token
+    from app.core.config import BASE_DIR
+
+    monkeypatch.setenv("LLM_PROVIDER", "fallback")
+    monkeypatch.setenv("GROQ_API_KEY", "")
+    monkeypatch.setenv("DATABASE_URL", isolated_settings.database_url)
+    monkeypatch.setenv("CHROMA_PERSIST_DIR", isolated_settings.chroma_persist_dir)
+    monkeypatch.setenv("CHROMA_COLLECTION_NAME", isolated_settings.chroma_collection_name)
+    monkeypatch.setenv("LOG_DIR", isolated_settings.log_dir)
+    monkeypatch.setenv("SESSION_SECRET", isolated_settings.session_secret)
+    st.cache_resource.clear()
+
+    admin = user_contexts["administrator"]
+    token = create_session_token(admin, settings=isolated_settings)
+    at = AppTest.from_file(str(BASE_DIR / "main.py"), default_timeout=25)
+    at.session_state["session_token"] = token
+    at.run()
+    assert not at.exception
+
+    for page_name in [
+        "HR & Workforce Analytics",
+        "Project Analytics",
+        "Financial Analytics",
+        "Operations Analytics",
+        "Customer Insights",
+        "Report Center",
+        "Leave Management",
+        "Approval Center",
+        "User Management",
+        "Audit Logs",
+        "Evaluation & Monitoring",
+    ]:
+        at.sidebar.radio[0].set_value(page_name).run()
+        assert not at.exception, f"Exception on page {page_name}: {at.exception}"

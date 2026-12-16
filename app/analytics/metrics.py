@@ -38,10 +38,15 @@ def get_executive_kpis(user: UserContext, settings: Optional[Settings] = None) -
             select(Project.id, Project.status, Project.overall_health, Project.budget, Project.expense),
             session.bind,
         )
-        leave_df = pd.read_sql(
-            select(LeaveRequest.id, LeaveRequest.status, LeaveRequest.days),
-            session.bind,
-        )
+        leave_stmt = select(LeaveRequest.id, LeaveRequest.status, LeaveRequest.days)
+        if not user.has_permission("view_all_hr_analytics"):
+            if user.has_permission("view_team_hr_analytics") and user.department_id is not None:
+                leave_stmt = leave_stmt.join(Employee, LeaveRequest.employee_id == Employee.id).where(
+                    Employee.department_id == user.department_id
+                )
+            elif user.employee_id is not None:
+                leave_stmt = leave_stmt.where(LeaveRequest.employee_id == user.employee_id)
+        leave_df = pd.read_sql(leave_stmt, session.bind)
         sales_df = pd.read_sql(
             select(SalesOrder.sales, SalesOrder.profit),
             session.bind,
@@ -61,7 +66,8 @@ def get_executive_kpis(user: UserContext, settings: Optional[Settings] = None) -
 
     total_revenue = round(float(sales_df["sales"].sum()), 2) if not sales_df.empty else 0.0
     total_profit = round(float(sales_df["profit"].sum()), 2) if not sales_df.empty else 0.0
-    avg_csat = round(float(ticket_df["csat_score"].dropna().mean()), 2) if not ticket_df["csat_score"].dropna().empty else 0.0
+    rated_csat = ticket_df["csat_score"].dropna() if not ticket_df.empty else pd.Series(dtype=float)
+    avg_csat = round(float(rated_csat.mean()), 2) if not rated_csat.empty else None
 
     return {
         "total_employees": total_emps,
@@ -219,6 +225,8 @@ def get_project_analytics(
 
     if status_filter and status_filter != "All" and not proj_df.empty:
         proj_df = proj_df[proj_df["status"] == status_filter]
+        if not alloc_df.empty:
+            alloc_df = alloc_df[alloc_df["project_id"].isin(proj_df["id"])]
 
     if proj_df.empty:
         return {"kpis": {}, "by_health": pd.DataFrame(), "by_status": pd.DataFrame(), "workload": pd.DataFrame(), "projects": proj_df}

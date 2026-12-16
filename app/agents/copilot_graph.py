@@ -60,6 +60,8 @@ class CopilotState(TypedDict, total=False):
     agent_outputs: Dict[str, Any]
     citations: List[Dict[str, Any]]
     sql_used: Optional[str]
+    sql_rows: List[Dict[str, Any]]
+    sql_columns: List[str]
     verification_passed: bool
     verification_notes: str
     retry_count: int
@@ -181,7 +183,7 @@ class CopilotOrchestrator:
                     "Allowed intents: 'rag', 'database', 'analytics', 'workflow', 'multi_step', 'ambiguous'.\n"
                     "Allowed sub_tasks values: 'rag', 'database', 'analytics', 'workflow'.\n"
                     "Rules:\n"
-                    "- 'rag': company policies, handbooks, procedures, SOPs, Android guide.\n"
+                    "- 'rag': company policies, handbooks, procedures, SOPs.\n"
                     "- 'database': factual lookups, counts, lists, table queries.\n"
                     "- 'analytics': KPI summaries, distributions, trends, comparisons, workload, margins.\n"
                     "- 'workflow': submit a leave request, check leave balance or approval status, cancel leave.\n"
@@ -261,8 +263,12 @@ class CopilotOrchestrator:
                 if task not in outputs:
                     return {"current_step": step, "selected_agent": task}
 
-            # Verification retry handling
-            if not state.get("verification_passed", False) and state.get("retry_count", 0) < 1:
+            # Verification retry handling (never retry security/authorization denials)
+            if (
+                not state.get("verification_passed", False)
+                and state.get("retry_count", 0) < 1
+                and not state.get("error")
+            ):
                 return {
                     "current_step": step,
                     "retry_count": state.get("retry_count", 0) + 1,
@@ -357,6 +363,8 @@ class CopilotOrchestrator:
                 return {
                     "agent_outputs": outputs,
                     "sql_used": sql_res.validated_sql,
+                    "sql_rows": sql_res.rows[:20],
+                    "sql_columns": sql_res.columns,
                     "llm_calls": state.get("llm_calls", 0) + 1,
                     "total_tokens": state.get("total_tokens", 0) + resp.prompt_tokens + resp.completion_tokens,
                     "is_fallback_mode": state.get("is_fallback_mode", False) or resp.is_fallback,
@@ -476,23 +484,34 @@ class CopilotOrchestrator:
                 else:
                     cited = {c["filename"] for c in rag_out.get("citations", [])}
                     retrieved = set(rag_out.get("retrieved_filenames", []))
-                    if not cited or not cited.issubset(retrieved):
+                    inline_cites = set(
+                        re.findall(r"\[([A-Za-z0-9_.\-]+\.(?:md|pdf|txt))", rag_out.get("answer", ""))
+                    )
+                    if not cited or not cited.issubset(retrieved) or not inline_cites.issubset(retrieved):
                         passed = False
-                        notes.append("Citation mismatch detected.")
+                        notes.append("Citation verification failed: missing or ungrounded citation detected.")
                     else:
                         notes.append(f"Verified {len(cited)} source citation(s) against retrieved chunks.")
 
             if "database" in outputs:
                 db_out = outputs["database"]
                 if db_out.get("status") == "error":
-                    notes.append(f"Database query safely rejected/failed: {db_out.get('error')}")
+                    passed = False
+                    notes.append(f"Database verification failed: {db_out.get('error')}")
+                elif not db_out.get("sql"):
+                    passed = False
+                    notes.append("Database verification failed: missing validated SQL.")
                 else:
                     notes.append(f"Verified read-only SQL returned {db_out.get('row_count', 0)} row(s).")
 
             if "analytics" in outputs:
                 an_out = outputs["analytics"]
                 if an_out.get("status") == "error":
-                    notes.append(f"Analytics access restricted: {an_out.get('error')}")
+                    passed = False
+                    notes.append(f"Analytics verification failed: {an_out.get('error')}")
+                elif not an_out.get("kpis"):
+                    passed = False
+                    notes.append("Analytics verification failed: no KPI metrics produced.")
                 else:
                     notes.append(f"Verified deterministic metrics for {an_out.get('domain')}.")
 
@@ -501,12 +520,19 @@ class CopilotOrchestrator:
                 if wf_out.get("status") == "approved":
                     passed = False
                     notes.append("Security violation: workflow cannot auto-approve.")
+                elif wf_out.get("status") in {"error", "blocked"}:
+                    passed = False
+                    notes.append(f"Workflow verification failed: {wf_out.get('error') or wf_out.get('message')}")
                 else:
                     notes.append(f"Verified workflow state '{wf_out.get('status')}' (human approval enforced).")
 
+            if not outputs:
+                passed = False
+                notes.append("Verification failed: no specialist agent output produced.")
+
             return {
                 "verification_passed": passed,
-                "verification_notes": " ".join(notes) or "Verified.",
+                "verification_notes": " ".join(notes),
             }
 
         def finalize_node(state: CopilotState) -> Dict[str, Any]:
@@ -534,13 +560,19 @@ class CopilotOrchestrator:
                     parts.append(f"Database query blocked or failed: {d.get('error')}")
                 else:
                     rows = d.get("rows", [])
+                    cols = d.get("columns", [])
                     parts.append(
                         f"**Database Query Result ({d.get('row_count', 0)} row(s)):**\n"
                         f"```sql\n{d.get('sql')}\n```"
                     )
-                    if rows:
-                        preview = "\n".join(str(r) for r in rows[:10])
-                        parts.append(f"Rows (top {min(len(rows), 10)}):\n{preview}")
+                    if rows and cols:
+                        header = "| " + " | ".join(str(c) for c in cols) + " |"
+                        sep = "| " + " | ".join("---" for _ in cols) + " |"
+                        body = "\n".join(
+                            "| " + " | ".join(str(r.get(c, "")) for c in cols) + " |"
+                            for r in rows[:10]
+                        )
+                        parts.append(f"{header}\n{sep}\n{body}")
                     else:
                         parts.append("No matching records found.")
 
@@ -636,6 +668,8 @@ class CopilotOrchestrator:
                 "llm_calls": 0,
                 "total_tokens": 0,
                 "retry_count": 0,
+                "sql_rows": [],
+                "sql_columns": [],
                 "is_fallback_mode": self.llm.is_fallback,
                 "provider_used": self.llm.provider_name,
                 "model_used": self.llm.model_name,

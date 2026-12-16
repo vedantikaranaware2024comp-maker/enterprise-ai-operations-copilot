@@ -1,7 +1,8 @@
-"""Interactive AI Assistant, Knowledge Base, Database Assistant, Leave & Approval pages."""
+"""Redesigned AI Assistant, Knowledge Base, Database Assistant, Leave & Approval pages."""
 
 from __future__ import annotations
 
+import re
 import tempfile
 from datetime import date, timedelta
 from pathlib import Path
@@ -11,11 +12,18 @@ import streamlit as st
 
 from app.agents.copilot_graph import CopilotOrchestrator
 from app.auth.security import UserContext, record_audit_event, require_permission
-from app.core.config import Settings, get_provider_diagnostics
-from app.core.exceptions import AuthorizationError, CopilotError, LLMProviderError, SQLValidationError, WorkflowError
+from app.core.config import BASE_DIR, Settings, get_provider_diagnostics
+from app.core.exceptions import (
+    AuthorizationError,
+    CopilotError,
+    LLMProviderError,
+    SQLValidationError,
+    WorkflowError,
+)
 from app.database.sql_guard import execute_safe_sql, get_schema_description_for_role
 from app.rag.pipeline import PersistentRAGPipeline
 from app.services.llm import get_llm_client
+from app.ui.theme import render_page_header
 from app.workflows.leave_workflow import (
     cancel_leave_request,
     decide_leave_request,
@@ -27,41 +35,75 @@ from app.workflows.leave_workflow import (
 
 def render_ai_assistant(user: UserContext, settings: Settings) -> None:
     require_permission(user, "use_assistant")
-    st.header("AI Operations Assistant (LangGraph Multi-Agent)")
     diag = get_provider_diagnostics(settings)
+
     try:
         llm = get_llm_client(settings)
     except LLMProviderError as exc:
+        render_page_header("AI Operations Assistant", "LangGraph multi-agent enterprise assistant.")
         st.error(f"LLM configuration error ({diag['configured_mode']} mode): {exc}")
         return
 
+    mode_badge = (
+        f"Provider: {llm.provider_name} | Model: {llm.model_name}"
+        if not llm.is_fallback
+        else f"Fallback Mode ({llm.model_name})"
+    )
+    render_page_header(
+        "AI Operations Assistant",
+        "Routes requests across RAG, read-only SQL, deterministic analytics, workflows, and verification.",
+        badge=mode_badge,
+    )
+
     if llm.is_fallback:
         st.warning(
-            f"Running in **Disclosed Fallback Mode** (`{llm.provider_name}` / `{llm.model_name}`): "
-            f"{llm.fallback_reason or 'No live GROQ_API_KEY configured.'}"
-        )
-    else:
-        st.success(f"Connected to live LLM provider: `{llm.provider_name}` (model: `{llm.model_name}`)")
-
-    with st.expander("Example Enterprise Queries"):
-        st.markdown(
-            "- *What is our company's leave policy?*\n"
-            "- *How many projects are currently In Progress?*\n"
-            "- *Analyze HR attrition rate and overtime impact across departments.*\n"
-            "- *Show my remaining leave balances.*\n"
-            "- *Create a leave request for 2026-12-26 to 2026-12-27.*"
+            f"**Disclosed Fallback Mode Active:** {llm.fallback_reason or 'No live GROQ_API_KEY configured.'}"
         )
 
     if "assistant_history" not in st.session_state:
         st.session_state["assistant_history"] = []
 
+    c_clear, _ = st.columns([1, 4])
+    if c_clear.button("Clear Conversation"):
+        st.session_state["assistant_history"] = []
+        st.rerun()
+
+    # Compact prompt suggestion chips
+    st.caption("Quick prompts:")
+    q_cols = st.columns(4)
+    sample_prompts = [
+        "What is our company's leave policy?",
+        "How many projects are currently In Progress?",
+        "Analyze HR attrition rate across departments",
+        "Show my remaining leave balances",
+    ]
+    selected_chip = None
+    for idx, (col, sp) in enumerate(zip(q_cols, sample_prompts)):
+        if col.button(sp, key=f"chip_{idx}"):
+            selected_chip = sp
+
     for msg in st.session_state["assistant_history"]:
         with st.chat_message(msg["role"]):
-            st.markdown(msg["content"])
-            if msg.get("meta"):
-                st.caption(msg["meta"])
+            if msg.get("fallback_notice"):
+                st.warning(msg["fallback_notice"])
+            if msg.get("is_error"):
+                st.error(msg["content"])
+            else:
+                st.markdown(msg["content"])
+            if msg.get("sql_rows"):
+                st.dataframe(pd.DataFrame(msg["sql_rows"]), width="stretch", hide_index=True)
+            if msg.get("citations") or msg.get("sql_used") or msg.get("meta"):
+                with st.expander("Execution Trace & Sources"):
+                    if msg.get("meta"):
+                        st.caption(msg["meta"])
+                    if msg.get("sql_used"):
+                        st.code(msg["sql_used"], language="sql")
+                    if msg.get("citations"):
+                        for cite in msg["citations"]:
+                            st.write(f"- `{cite['filename']}` (Section/Page {cite['page_number']}, dept: {cite['department']})")
 
-    prompt = st.chat_input("Ask the Enterprise AI Operations Copilot...")
+    chat_val = st.chat_input("Ask about policies, projects, analytics, or leave requests...")
+    prompt = selected_chip or chat_val
     if prompt:
         st.session_state["assistant_history"].append({"role": "user", "content": prompt})
         with st.chat_message("user"):
@@ -74,41 +116,64 @@ def render_ai_assistant(user: UserContext, settings: Settings) -> None:
 
         answer = res.get("final_answer", "No response generated.")
         fallback_notice = res.get("fallback_notice")
+        is_error = bool(res.get("error") and not res.get("verification_passed"))
         meta = (
             f"Provider: `{res.get('provider_used', llm.provider_name)}` (`{res.get('model_used', llm.model_name)}`) | "
-            f"Intent: `{res.get('intent')}` | Verified: `{res.get('verification_passed')}` "
-            f"| Notes: {res.get('verification_notes', '')} | Latency: `{res.get('latency_ms', 0)} ms`"
+            f"Intent: `{res.get('intent')}` | Verified: `{res.get('verification_passed')}` | "
+            f"Notes: {res.get('verification_notes', '')} | Latency: `{res.get('latency_ms', 0)} ms`"
         )
+        sql_rows = res.get("sql_rows") or []
+        sql_used = res.get("sql_used")
+        citations = res.get("citations") or []
+
         with st.chat_message("assistant"):
             if fallback_notice:
                 st.warning(fallback_notice)
-            if res.get("error") and res.get("intent") == "provider_error":
+            if is_error:
                 st.error(answer)
             else:
                 st.markdown(answer)
-            st.caption(meta)
+            if sql_rows:
+                st.dataframe(pd.DataFrame(sql_rows), width="stretch", hide_index=True)
+            with st.expander("Execution Trace & Sources"):
+                st.caption(meta)
+                if sql_used:
+                    st.code(sql_used, language="sql")
+                if citations:
+                    for cite in citations:
+                        st.write(f"- `{cite['filename']}` (Section/Page {cite['page_number']}, dept: {cite['department']})")
 
         st.session_state["assistant_history"].append(
-            {"role": "assistant", "content": answer, "meta": meta}
+            {
+                "role": "assistant",
+                "content": answer,
+                "meta": meta,
+                "fallback_notice": fallback_notice,
+                "is_error": is_error,
+                "sql_rows": sql_rows,
+                "sql_used": sql_used,
+                "citations": citations,
+            }
         )
 
 
 def render_knowledge_base(user: UserContext, settings: Settings) -> None:
     require_permission(user, "view_knowledge_base")
-    st.header("Enterprise Knowledge Base & Persistent RAG")
     rag = PersistentRAGPipeline(settings)
     try:
         llm = get_llm_client(settings)
     except LLMProviderError as exc:
+        render_page_header("Enterprise Knowledge Base & RAG", "Persistent role-filtered document search.")
         st.error(f"LLM initialization error: {exc}")
         return
 
-    st.caption(
-        f"Persistent ChromaDB chunks indexed: **{rag.count_chunks()}** | "
-        f"Role filter: `{user.role}` | Provider: `{llm.provider_name}` (`{llm.model_name}`)."
+    render_page_header(
+        "Enterprise Knowledge Base & RAG",
+        "Persistent ChromaDB retrieval with SHA-256 versioning, role-based filtering, and source citations.",
+        badge=f"Indexed Chunks: {rag.count_chunks()} | Role Filter: {user.role.upper()}",
     )
 
-    query = st.text_input("Search company policies, handbooks, and SOPs")
+    query = st.text_input("Search company policies, handbooks, and SOPs", placeholder="e.g., What is the advance notice rule for planned leave?")
     if st.button("Search Knowledge Base", type="primary") and query.strip():
         with st.spinner("Retrieving authorized passages..."):
             try:
@@ -125,7 +190,7 @@ def render_knowledge_base(user: UserContext, settings: Settings) -> None:
                 st.markdown(ans.answer)
                 st.subheader("Source Citations & Evidence")
                 for ch in ans.retrieved_chunks:
-                    with st.expander(f"{ch.filename} — Section/Page {ch.page_number} (distance: {ch.distance})"):
+                    with st.expander(f"{ch.filename} — Section/Page {ch.page_number} (cosine distance: {ch.distance})"):
                         st.write(ch.text)
 
     st.divider()
@@ -139,60 +204,84 @@ def render_knowledge_base(user: UserContext, settings: Settings) -> None:
                 "Department": d.department,
                 "Allowed Roles": d.allowed_roles,
                 "Chunks": d.chunk_count,
-                "SHA-256 (prefix)": d.content_hash[:12],
+                "SHA-256": d.content_hash[:12],
                 "Status": d.status,
             }
             for d in docs
         ]
-        st.dataframe(pd.DataFrame(doc_rows), use_container_width=True, hide_index=True)
+        st.dataframe(pd.DataFrame(doc_rows), width="stretch", hide_index=True)
+    else:
+        st.info("No documents are currently indexed.")
 
     if user.has_permission("manage_documents"):
-        st.subheader("Upload & Index New Document (HR / Admin)")
-        uploaded = st.file_uploader("Upload PDF, Markdown (.md), or TXT", type=["pdf", "md", "txt"])
-        col1, col2 = st.columns(2)
-        with col1:
+        col_up, col_del = st.columns(2)
+        with col_up:
+            st.subheader("Upload & Index Document")
+            uploaded = st.file_uploader("Upload PDF, Markdown (.md), or TXT", type=["pdf", "md", "txt"])
             dept = st.text_input("Department Tag", value="Human Resources")
-        with col2:
             roles = st.multiselect(
                 "Allowed Roles",
                 ["employee", "manager", "hr", "administrator"],
                 default=["employee", "manager", "hr", "administrator"],
             )
-        if uploaded is not None and st.button("Ingest Uploaded Document"):
-            suffix = Path(uploaded.name).suffix.lower()
-            if suffix not in {".pdf", ".md", ".txt"}:
-                st.error("Unsupported file format.")
-            else:
-                with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tf:
-                    tf.write(uploaded.getbuffer())
-                    tmp_path = Path(tf.name)
-                try:
-                    # Rename temp path stem conceptually via doc_id or copy to data/documents
-                    dest = Path("data/documents") / Path(uploaded.name).name
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    dest.write_bytes(tmp_path.read_bytes())
-                    res = rag.ingest_file(dest, department=dept, allowed_roles=roles)
-                    record_audit_event(
-                        action="document_ingested",
-                        resource_type="document",
-                        resource_id=res["doc_id"],
-                        status=res["status"],
-                        user=user,
-                        settings=settings,
-                    )
-                    st.success(f"Document processed: {res}")
-                except CopilotError as exc:
-                    st.error(f"Ingestion failed: {exc}")
-                finally:
-                    tmp_path.unlink(missing_ok=True)
+            if uploaded is not None and st.button("Ingest Document"):
+                suffix = Path(uploaded.name).suffix.lower()
+                if suffix not in {".pdf", ".md", ".txt"}:
+                    st.error("Unsupported file format.")
+                else:
+                    safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(uploaded.name).name)
+                    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tf:
+                        tf.write(uploaded.getbuffer())
+                        tmp_path = Path(tf.name)
+                    try:
+                        dest = BASE_DIR / "data" / "documents" / safe_name
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                        dest.write_bytes(tmp_path.read_bytes())
+                        res = rag.ingest_file(dest, department=dept, allowed_roles=roles)
+                        record_audit_event(
+                            action="document_ingested",
+                            resource_type="document",
+                            resource_id=res["doc_id"],
+                            status=res["status"],
+                            user=user,
+                            settings=settings,
+                        )
+                        st.success(f"Document processed: {res['filename']} ({res['status']}, {res['chunk_count']} chunks).")
+                        st.rerun()
+                    except CopilotError as exc:
+                        st.error(f"Ingestion failed: {exc}")
+                    finally:
+                        tmp_path.unlink(missing_ok=True)
+
+        with col_del:
+            st.subheader("Remove Document from Index")
+            if docs:
+                del_choice = st.selectbox(
+                    "Select Document to Remove",
+                    options=[d.doc_id for d in docs],
+                )
+                if st.button("Delete Selected Document"):
+                    if rag.delete_document(del_choice):
+                        record_audit_event(
+                            action="document_deleted",
+                            resource_type="document",
+                            resource_id=del_choice,
+                            status="success",
+                            user=user,
+                            settings=settings,
+                        )
+                        st.success(f"Removed `{del_choice}` from ChromaDB and document registry.")
+                        st.rerun()
+                    else:
+                        st.warning("Document could not be found.")
 
 
 def render_database_assistant(user: UserContext, settings: Settings) -> None:
     require_permission(user, "query_database")
-    st.header("Secure Database Assistant (Read-Only AST-Validated SQL)")
-    st.caption(
-        "All queries are parsed via sqlglot AST validation, restricted to allowlisted tables/columns, "
-        f"scoped to role `{user.role}`, capped at `{settings.sql_max_rows}` rows, and executed on a read-only connection."
+    render_page_header(
+        "Secure Database Assistant",
+        "AST-validated read-only SELECT queries via sqlglot with allowlists, row scoping, and timeouts.",
+        badge=f"Role Scope: {user.role.upper()} | Max Rows: {settings.sql_max_rows}",
     )
 
     with st.expander("Authorized Schema for Your Role"):
@@ -200,7 +289,7 @@ def render_database_assistant(user: UserContext, settings: Settings) -> None:
 
     mode = st.radio("Query Mode", ["Natural Language -> SQL", "Direct Read-Only SQL"], horizontal=True)
     if mode == "Natural Language -> SQL":
-        nl_q = st.text_input("Ask a data question (e.g., 'Count projects by overall health')")
+        nl_q = st.text_input("Ask a structured data question", placeholder="e.g., Count projects by overall health")
         if st.button("Generate & Run Safe SQL", type="primary") and nl_q.strip():
             try:
                 llm = get_llm_client(settings)
@@ -224,8 +313,7 @@ def render_database_assistant(user: UserContext, settings: Settings) -> None:
             value=st.session_state.get("last_sql_input", default_sql),
             height=110,
         )
-        run_direct = st.button("Execute Safe SQL", type="primary")
-        if not run_direct:
+        if not st.button("Execute Safe SQL", type="primary"):
             return
 
     sql_candidate = st.session_state.get("last_sql_input")
@@ -251,7 +339,7 @@ def render_database_assistant(user: UserContext, settings: Settings) -> None:
             st.caption(f"Returned {res.row_count} row(s) in {res.execution_ms} ms from {res.tables_accessed}")
             if res.rows:
                 df = pd.DataFrame(res.rows)
-                st.dataframe(df, use_container_width=True, hide_index=True)
+                st.dataframe(df, width="stretch", hide_index=True)
                 st.download_button(
                     "Export Query Results (CSV)",
                     data=df.to_csv(index=False).encode("utf-8"),
@@ -275,8 +363,10 @@ def render_database_assistant(user: UserContext, settings: Settings) -> None:
 
 def render_leave_management(user: UserContext, settings: Settings) -> None:
     require_permission(user, "manage_own_leaves")
-    st.header("Leave & Workflow Management")
-    st.caption("Submissions are validated deterministically, checked for duplicates/balances, and routed to human manager approval.")
+    render_page_header(
+        "Leave & Workflow Management",
+        "Submit leave requests with balance/overlap validation and track manager approvals.",
+    )
 
     balances = list_leave_balances_for_user(user, settings)
     if balances:
@@ -285,52 +375,53 @@ def render_leave_management(user: UserContext, settings: Settings) -> None:
             col.metric(
                 f"{bal['leave_type']} Leave ({bal['year']})",
                 f"{bal['remaining_days']} days left",
-                f"Used {bal['used_days']} / {bal['allocated_days']}",
+                f"Used {bal['used_days']} of {bal['allocated_days']}",
             )
-
-    st.subheader("Submit New Leave Request")
-    with st.form("submit_leave_form"):
-        c1, c2, c3 = st.columns(3)
-        with c1:
-            ltype = st.selectbox("Leave Type", ["Casual", "Sick", "Earned"])
-        with c2:
-            s_date = st.date_input("Start Date", value=date.today() + timedelta(days=7))
-        with c3:
-            e_date = st.date_input("End Date", value=date.today() + timedelta(days=8))
-        reason = st.text_input("Reason", placeholder="Brief reason for leave")
-        submitted = st.form_submit_button("Submit Leave Request", type="primary")
-        if submitted:
-            try:
-                res = submit_leave_request(user, ltype, s_date, e_date, reason, settings)
-                st.success(
-                    f"Leave request `{res['request_code']}` created ({res['days']} day(s)) and paused for human approval."
-                )
-            except (WorkflowError, AuthorizationError) as exc:
-                st.error(str(exc))
-
-    st.subheader("My Leave Requests")
-    reqs = list_leave_requests_for_user(user, settings=settings)
-    if not reqs:
-        st.info("No leave requests found.")
     else:
-        st.dataframe(pd.DataFrame(reqs), use_container_width=True, hide_index=True)
-        pending_own = [
-            r for r in reqs
-            if r["status"] == "pending_approval" and r["employee_id"] == user.employee_id
-        ]
-        if pending_own:
-            cancel_choice = st.selectbox(
-                "Cancel Pending Request",
-                options=pending_own,
-                format_func=lambda r: f"{r['request_code']} ({r['leave_type']} {r['start_date']}..{r['end_date']})",
-            )
-            if st.button("Cancel Selected Request"):
+        st.info("No leave balance records found for your profile.")
+
+    c_form, c_hist = st.columns([1, 1.4])
+    with c_form:
+        st.subheader("Submit Leave Request")
+        with st.form("submit_leave_form"):
+            ltype = st.selectbox("Leave Type", ["Casual", "Sick", "Earned"])
+            d1, d2 = st.columns(2)
+            s_date = d1.date_input("Start Date", value=date.today() + timedelta(days=7))
+            e_date = d2.date_input("End Date", value=date.today() + timedelta(days=8))
+            reason = st.text_input("Reason", placeholder="Brief reason for leave")
+            if st.form_submit_button("Submit Request", type="primary"):
                 try:
-                    c_res = cancel_leave_request(user, cancel_choice["id"], settings)
-                    st.success(f"Cancelled `{c_res['request_code']}`.")
-                    st.rerun()
+                    res = submit_leave_request(user, ltype, s_date, e_date, reason, settings)
+                    st.success(
+                        f"Submitted `{res['request_code']}` ({res['days']} day(s)). Status: **pending_approval**."
+                    )
                 except (WorkflowError, AuthorizationError) as exc:
                     st.error(str(exc))
+
+    with c_hist:
+        st.subheader("Leave Request History")
+        reqs = list_leave_requests_for_user(user, settings=settings)
+        if not reqs:
+            st.info("No leave requests found.")
+        else:
+            st.dataframe(pd.DataFrame(reqs), width="stretch", hide_index=True)
+            pending_own = [
+                r for r in reqs
+                if r["status"] == "pending_approval" and r["employee_id"] == user.employee_id
+            ]
+            if pending_own:
+                cancel_choice = st.selectbox(
+                    "Cancel Pending Request",
+                    options=pending_own,
+                    format_func=lambda r: f"{r['request_code']} ({r['leave_type']} {r['start_date']}..{r['end_date']})",
+                )
+                if st.button("Cancel Selected Request"):
+                    try:
+                        c_res = cancel_leave_request(user, cancel_choice["id"], settings)
+                        st.success(f"Cancelled `{c_res['request_code']}`.")
+                        st.rerun()
+                    except (WorkflowError, AuthorizationError) as exc:
+                        st.error(str(exc))
 
 
 def render_approval_center(user: UserContext, settings: Settings) -> None:
@@ -340,10 +431,10 @@ def render_approval_center(user: UserContext, settings: Settings) -> None:
         st.error(str(exc))
         return
 
-    st.header("Human Approval Center")
-    st.caption(
-        "LangGraph human-in-the-loop gate: only authorized Managers, HR, or Administrators may approve or reject requests. "
-        "Self-approval is blocked server-side."
+    render_page_header(
+        "Human Approval Center",
+        "LangGraph human-in-the-loop gate: only authorized human approvers can approve or reject requests.",
+        badge="Self-approval blocked server-side",
     )
 
     pending = list_leave_requests_for_user(
@@ -358,8 +449,8 @@ def render_approval_center(user: UserContext, settings: Settings) -> None:
             c1, c2 = st.columns([3, 2])
             with c1:
                 st.markdown(
-                    f"**{req['request_code']}** — {req['employee_name']} | "
-                    f"`{req['leave_type']}` ({req['start_date']} to {req['end_date']}, **{req['days']} day(s)**)"
+                    f"**{req['request_code']}** — {req['employee_name']}  \n"
+                    f"Type: `{req['leave_type']}` | Dates: `{req['start_date']}` to `{req['end_date']}` (**{req['days']} day(s)**)"
                 )
                 st.write(f"Reason: {req['reason']}")
             with c2:

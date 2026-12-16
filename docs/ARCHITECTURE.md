@@ -78,6 +78,7 @@ The target system uses a layered, modular architecture so every component has on
 
 ```text
 enterprise-ai-operations-copilot/
+|-- .streamlit/     # Enterprise Streamlit theme config
 |-- app/
 |   |-- core/           # config.py, logging_utils.py, exceptions.py
 |   |-- services/       # llm.py (GroqLLMClient, LocalFallbackLLMClient, MockLLMClient)
@@ -87,14 +88,15 @@ enterprise-ai-operations-copilot/
 |   |-- analytics/      # metrics.py (deterministic Pandas KPIs), pdf_report.py (ReportLab)
 |   |-- workflows/      # leave_workflow.py (LangGraph interrupt human-in-the-loop)
 |   |-- agents/         # copilot_graph.py (LangGraph 6-agent orchestrator)
-|   '-- ui/             # pages_analytics.py, pages_operations.py, pages_admin.py (16 modules)
+|   '-- ui/             # theme.py, pages_analytics.py, pages_operations.py, pages_admin.py
 |-- archive/
 |   |-- prototypes/     # Preserved original standalone Python demos
-|   '-- notebooks/      # Preserved original Jupyter learning notebooks
+|   |-- notebooks/      # Preserved original Jupyter learning notebooks
+|   |-- reference_docs/ # Archived Android_guide.pdf (removed from active KB)
+|   '-- sample_experiments/ # Archived legacy experimental CSVs
 |-- data/
-|   |-- raw/            # Downloaded public benchmark datasets (IBM HR, Superstore, SCMS, CSAT, PM, OpenGov)
-|   |-- sample/         # Original demo employee CSVs
-|   |-- documents/      # Policy, SOP, HR manual & Android_guide.pdf indexed in ChromaDB
+|   |-- raw/            # Downloaded public benchmark datasets (IBM HR, Superstore, SCMS, CSAT, PM)
+|   |-- documents/      # Active enterprise policies, SOPs & OpenGov HR manual (53 Chroma chunks)
 |   '-- storage/        # Runtime SQLite DB, persistent ChromaDB & redacted logs (gitignored)
 |-- evaluation/         # build_dataset.py, eval_dataset.json (200 cases), runner.py
 |-- tests/

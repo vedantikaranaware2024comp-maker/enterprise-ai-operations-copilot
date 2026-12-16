@@ -198,17 +198,26 @@ class PersistentRAGPipeline:
         roles = [r.lower() for r in (allowed_roles or inferred["allowed_roles"])]
         roles = [r for r in roles if r in ALL_ROLES] or list(ALL_ROLES)
 
+        roles_str = ",".join(roles)
         with get_session(self.settings) as session:
             existing = session.scalar(
                 select(DocumentRecord).where(DocumentRecord.doc_id == doc_id)
             )
-            if existing and existing.content_hash == content_hash and existing.status == "active":
-                return {
-                    "doc_id": doc_id,
-                    "filename": path.name,
-                    "status": "skipped_unchanged",
-                    "chunk_count": existing.chunk_count,
-                }
+            if (
+                existing
+                and existing.content_hash == content_hash
+                and existing.allowed_roles == roles_str
+                and existing.department == dept
+                and existing.status == "active"
+            ):
+                chroma_ids = (self._collection.get(where={"doc_id": doc_id}).get("ids") or [])
+                if len(chroma_ids) > 0:
+                    return {
+                        "doc_id": doc_id,
+                        "filename": path.name,
+                        "status": "skipped_unchanged",
+                        "chunk_count": existing.chunk_count,
+                    }
 
         pages = parse_document_pages(path)
         splitter = RecursiveCharacterTextSplitter(

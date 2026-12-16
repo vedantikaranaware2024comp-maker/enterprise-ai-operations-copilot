@@ -58,6 +58,17 @@ def test_deterministic_hr_and_project_analytics(isolated_settings, user_contexts
     assert exec_emp["total_revenue"] is None
 
 
+def test_empty_analytics_filters_do_not_crash(isolated_settings, user_contexts) -> None:
+    hr_user = user_contexts["hr"]
+    empty_hr = get_hr_analytics(hr_user, department_filter="NonExistentDept", settings=isolated_settings)
+    assert empty_hr["kpis"] == {}
+    assert empty_hr["by_department"].empty
+
+    empty_proj = get_project_analytics(hr_user, status_filter="NonExistentStatus", settings=isolated_settings)
+    assert empty_proj["kpis"] == {}
+    assert empty_proj["workload"].empty
+
+
 def test_reportlab_pdf_generation(isolated_settings, user_contexts) -> None:
     hr_user = user_contexts["hr"]
     res = get_hr_analytics(hr_user, settings=isolated_settings)

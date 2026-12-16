@@ -31,6 +31,28 @@ def test_rag_deduplication_and_update(isolated_settings, tmp_path: Path) -> None
     assert rag.count_chunks() == 0
 
 
+def test_rag_reingests_when_role_metadata_changes(isolated_settings, tmp_path: Path) -> None:
+    rag = PersistentRAGPipeline(isolated_settings)
+    doc = tmp_path / "role_change_policy.md"
+    doc.write_text("## Restricted Note\nOnly HR should read this.", encoding="utf-8")
+
+    r1 = rag.ingest_file(doc, department="HR", allowed_roles=["hr", "administrator"])
+    assert r1["status"] == "ingested"
+    assert rag.retrieve("Restricted Note", user_role="employee") == []
+
+    # Same file content, updated allowed_roles -> must re-ingest instead of skipping
+    r2 = rag.ingest_file(doc, department="HR", allowed_roles=["employee", "hr", "administrator"])
+    assert r2["status"] == "ingested"
+    assert len(rag.retrieve("Restricted Note", user_role="employee")) > 0
+
+
+def test_no_android_guide_in_enterprise_documents() -> None:
+    from app.core.config import BASE_DIR
+
+    docs = [p.name for p in (BASE_DIR / "data" / "documents").iterdir()]
+    assert "Android_guide.pdf" not in docs
+
+
 def test_rag_rbac_filtering_blocks_confidential_docs(seeded_rag, mock_llm) -> None:
     emp_chunks = seeded_rag.retrieve("retention bonus 15% merit hike", user_role="employee", top_k=5)
     assert "hr_executive_compensation_guidelines.md" not in [c.filename for c in emp_chunks]

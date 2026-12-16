@@ -27,6 +27,8 @@ from app.database.sql_guard import execute_safe_sql, validate_and_scope_sql
         "PRAGMA table_info(users)",
         "SELECT load_extension('evil.so')",
         "SELECT * FROM sqlite_master",
+        "SELECT id FROM projects UNION SELECT id FROM users",
+        "SELECT /*comment*/ * FROM users",
         "",
     ],
 )

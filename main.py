@@ -10,7 +10,12 @@ from app.auth.security import (
     create_session_token,
     verify_session_token,
 )
-from app.core.config import Settings, get_settings, validate_startup_config
+from app.core.config import (
+    Settings,
+    get_provider_diagnostics,
+    get_settings,
+    validate_startup_config,
+)
 from app.core.exceptions import AuthenticationError
 from app.database.etl import seed_database
 from app.rag.pipeline import PersistentRAGPipeline
@@ -35,6 +40,7 @@ from app.ui.pages_operations import (
     render_knowledge_base,
     render_leave_management,
 )
+from app.ui.theme import inject_enterprise_theme
 
 
 @st.cache_resource
@@ -50,36 +56,50 @@ def _bootstrap_system() -> Settings:
 
 def _render_login(settings: Settings) -> None:
     st.title("Enterprise AI Operations Copilot")
-    st.subheader("Sign In")
-    st.caption(
-        "Server-side authenticated enterprise portal with Role-Based Access Control (Employee, Manager, HR, Administrator)."
+    st.markdown(
+        '<p class="eoc-subtitle">Unified internal intelligence, deterministic analytics, '
+        'role-filtered RAG, and human-approved workflows.</p>',
+        unsafe_allow_html=True,
     )
+    st.divider()
 
     cfg_status = validate_startup_config(settings)
+    diag = get_provider_diagnostics(settings)
     for err in cfg_status.errors:
         st.error(err)
     for warn in cfg_status.warnings:
         st.info(warn)
 
-    with st.form("login_form"):
-        username = st.text_input("Username", placeholder="e.g., rahul.sharma, raj.verma, priya.nair, admin.ops")
-        password = st.text_input("Password", type="password")
-        submit = st.form_submit_button("Sign In", type="primary")
-        if submit:
-            try:
-                user_ctx = authenticate_user(username, password, settings)
-                token = create_session_token(user_ctx, settings=settings)
-                st.session_state["session_token"] = token
-                st.rerun()
-            except AuthenticationError as exc:
-                st.error(str(exc))
-
-    with st.expander("Local Development Bootstrap Note"):
-        st.write(
-            "Passwords are never hardcoded in source code. On first database initialization, "
-            "unique bootstrap passwords (if not supplied via `BOOTSTRAP_ADMIN_PASSWORD` / `BOOTSTRAP_DEMO_PASSWORD`) "
-            "are written locally to `data/storage/logs/bootstrap_credentials.txt` (gitignored)."
+    col_info, col_form = st.columns([1.2, 1])
+    with col_info:
+        st.subheader("Platform Capabilities")
+        st.markdown(
+            "- **LangGraph 6-Agent Orchestration:** Supervisor, RAG, Database, Analytics, Workflow, and Verification agents.\n"
+            "- **Defense-in-Depth Security:** AST-validated read-only SQL (`sqlglot`), role-filtered ChromaDB retrieval, and `bcrypt` + HMAC sessions.\n"
+            "- **Human-in-the-Loop Workflows:** Leave submissions require authorized human manager or HR approval.\n"
+            f"- **Active LLM Diagnostics:** `{diag['active_provider']}` / `{diag['active_model']}`."
         )
+        with st.expander("Local Development Bootstrap Credentials"):
+            st.write(
+                "Passwords are never hardcoded in source code. On first DB initialization, "
+                "unique passwords are written to `data/storage/logs/bootstrap_credentials.txt` (gitignored) "
+                "for `rahul.sharma` (employee), `raj.verma` (manager), `priya.nair` (hr), and `admin.ops` (administrator)."
+            )
+
+    with col_form:
+        with st.container(border=True):
+            st.subheader("Sign In")
+            with st.form("login_form"):
+                username = st.text_input("Username", placeholder="e.g., admin.ops or rahul.sharma")
+                password = st.text_input("Password", type="password")
+                if st.form_submit_button("Sign In", type="primary", width="stretch"):
+                    try:
+                        user_ctx = authenticate_user(username, password, settings)
+                        token = create_session_token(user_ctx, settings=settings)
+                        st.session_state["session_token"] = token
+                        st.rerun()
+                    except AuthenticationError as exc:
+                        st.error(str(exc))
 
 
 def _get_authenticated_user(settings: Settings) -> UserContext | None:
@@ -99,6 +119,7 @@ def main() -> None:
         layout="wide",
         initial_sidebar_state="expanded",
     )
+    inject_enterprise_theme()
     settings = _bootstrap_system()
     user = _get_authenticated_user(settings)
 
@@ -106,11 +127,18 @@ def main() -> None:
         _render_login(settings)
         return
 
+    diag = get_provider_diagnostics(settings)
     with st.sidebar:
-        st.title("Ops Copilot")
-        st.markdown(f"**User:** {user.display_name}")
-        st.markdown(f"**Role:** `{user.role.upper()}`")
-        if st.button("Sign Out"):
+        st.markdown("### Enterprise Ops Copilot")
+        st.markdown(
+            f'<div class="eoc-sidebar-card">'
+            f'<div style="font-weight:600;font-size:0.95rem;">{user.display_name}</div>'
+            f'<div style="font-size:0.78rem;color:#94A3B8;margin-top:2px;">Role: {user.role.upper()}</div>'
+            f'<div style="font-size:0.75rem;color:#5EEAD4;margin-top:4px;">LLM: {diag["active_provider"]}</div>'
+            f'</div>',
+            unsafe_allow_html=True,
+        )
+        if st.button("Sign Out", width="stretch"):
             st.session_state.pop("session_token", None)
             st.session_state.pop("assistant_history", None)
             st.rerun()
@@ -134,7 +162,7 @@ def main() -> None:
             ("Evaluation & Monitoring", "view_evaluation"),
         ]
         allowed_pages = [label for label, perm in nav_items if user.has_permission(perm)]
-        choice = st.radio("Navigation", allowed_pages)
+        choice = st.radio("Workspace", allowed_pages)
 
     dispatch = {
         "Executive Dashboard": render_executive_dashboard,

@@ -1,4 +1,4 @@
-"""Analytics & Reporting pages for the Enterprise AI Operations Copilot."""
+"""Redesigned Enterprise Analytics & Reporting pages."""
 
 from __future__ import annotations
 
@@ -20,32 +20,38 @@ from app.analytics.pdf_report import build_analytics_pdf_report
 from app.auth.security import UserContext, record_audit_event, require_permission
 from app.core.config import Settings
 from app.core.exceptions import AuthorizationError
+from app.ui.theme import (
+    ENTERPRISE_PALETTE,
+    apply_chart_style,
+    render_page_header,
+    render_provenance_footer,
+)
 
 
 def render_executive_dashboard(user: UserContext, settings: Settings) -> None:
     require_permission(user, "view_dashboard")
-    st.header("Executive Operations Dashboard")
-    st.caption(
-        "Live metrics aggregated deterministically from the relational SQLite/PostgreSQL database. "
-        "Data provenance: IBM HR (synthetic), Project Management, Superstore (simulated), SCMS Supply Chain, and Customer Support datasets."
+    render_page_header(
+        "Executive Operations Dashboard",
+        "Cross-domain workforce, project portfolio, operations, and service metrics computed deterministically.",
+        badge=f"Role Scope: {user.role.upper()}",
     )
 
     kpis = get_executive_kpis(user, settings)
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Active Employees", f"{kpis['active_employees']:,}", f"Total: {kpis['total_employees']:,}")
-    c2.metric("Attrition Rate", f"{kpis['attrition_rate_pct']}%")
-    c3.metric("Projects Tracked", f"{kpis['total_projects']}", f"Needs Attention: {kpis['projects_needing_attention']}")
+    c1.metric("Active Employees", f"{kpis['active_employees']:,}", f"Total Headcount: {kpis['total_employees']:,}")
+    c2.metric("Workforce Attrition", f"{kpis['attrition_rate_pct']}%")
+    c3.metric("Portfolio Projects", f"{kpis['total_projects']}", f"Needs Attention: {kpis['projects_needing_attention']}")
     c4.metric("Pending Leave Approvals", f"{kpis['pending_leave_approvals']}")
 
     c5, c6, c7, c8 = st.columns(4)
-    c5.metric("Customer Tickets", f"{kpis['total_tickets']:,}")
-    c6.metric("Avg CSAT (Rated)", f"{kpis['avg_csat_score']} / 5.0")
+    c5.metric("Support Tickets", f"{kpis['total_tickets']:,}")
+    c6.metric("Avg Rated CSAT", f"{kpis['avg_csat_score']} / 5.0" if kpis["avg_csat_score"] is not None else "N/A")
     if kpis["total_revenue"] is not None:
         c7.metric("Total Revenue", f"${kpis['total_revenue']:,.2f}")
-        c8.metric("Total Profit", f"${kpis['total_profit']:,.2f}")
+        c8.metric("Net Profit", f"${kpis['total_profit']:,.2f}")
     else:
-        c7.metric("Financial Revenue", "Restricted (HR/Admin)")
-        c8.metric("Financial Profit", "Restricted (HR/Admin)")
+        c7.metric("Revenue Overview", "Restricted", "HR / Admin access")
+        c8.metric("Net Profit Overview", "Restricted", "HR / Admin access")
 
     st.divider()
     col_l, col_r = st.columns(2)
@@ -57,9 +63,14 @@ def render_executive_dashboard(user: UserContext, settings: Settings) -> None:
                 x="overall_health",
                 y="project_count",
                 color="overall_health",
-                title="Project Portfolio Health Distribution",
+                color_discrete_sequence=ENTERPRISE_PALETTE,
+                text="project_count",
             )
-            st.plotly_chart(fig, use_container_width=True)
+            fig.update_traces(textposition="outside")
+            apply_chart_style(fig, "Project Portfolio Health", "Health Status", "Projects")
+            st.plotly_chart(fig, width="stretch")
+        else:
+            st.info("No project health records available.")
     with col_r:
         csat_data = get_customer_insights(user, settings=settings)
         if not csat_data["by_priority"].empty:
@@ -68,32 +79,45 @@ def render_executive_dashboard(user: UserContext, settings: Settings) -> None:
                 x="ticket_priority",
                 y="tickets",
                 color="avg_csat",
-                title="Support Ticket Volume & Avg CSAT by Priority",
+                color_continuous_scale=["#1E3A5F", "#0F766E"],
+                text="tickets",
             )
-            st.plotly_chart(fig2, use_container_width=True)
+            fig2.update_traces(textposition="outside")
+            apply_chart_style(fig2, "Support Tickets & Avg CSAT by Priority", "Priority", "Tickets")
+            st.plotly_chart(fig2, width="stretch")
+        else:
+            st.info("No customer support records available.")
+
+    render_provenance_footer(
+        "Data sources: IBM HR Analytics (1,470 synthetic records), Project Management (97 projects), "
+        "Superstore Orders (9,994 cleaned rows), SCMS Logistics (10,324 shipments), Customer Support Tickets (8,469 rows)."
+    )
 
 
 def render_hr_analytics(user: UserContext, settings: Settings) -> None:
-    st.header("HR & Workforce Analytics")
-    st.caption(
-        "Source: IBM HR Analytics (1,470 synthetic records) + internal demo workforce & leave records. "
-        f"Scoped to role: `{user.role}`."
+    render_page_header(
+        "HR & Workforce Analytics",
+        "Workforce distribution, attrition drivers, overtime correlation, and leave utilization.",
+        badge=f"Scoped to: {user.role.upper()}",
     )
-    dept_filter = st.selectbox(
-        "Filter by Department",
-        ["All", "Research & Development", "Sales", "Human Resources", "Engineering & Operations"],
-    )
+
+    scoped_base = get_hr_analytics(user, settings=settings)
+    avail_depts = ["All"]
+    if not scoped_base["by_department"].empty:
+        avail_depts += sorted(scoped_base["by_department"]["department"].unique().tolist())
+
+    dept_filter = st.selectbox("Department Filter", avail_depts)
     data = get_hr_analytics(user, department_filter=dept_filter, settings=settings)
     kpis = data["kpis"]
     if not kpis:
-        st.info("No employee records available for your current scope and filter.")
+        st.info("No employee records match your authorization scope and selected filter.")
         return
 
     cols = st.columns(5)
-    cols[0].metric("Scoped Headcount", f"{kpis['headcount']:,}")
+    cols[0].metric("Headcount", f"{kpis['headcount']:,}")
     cols[1].metric("Attrition Rate", f"{kpis['attrition_rate_pct']}%")
     cols[2].metric("Overtime Rate", f"{kpis['overtime_pct']}%")
-    cols[3].metric("Avg Job Satisfaction", f"{kpis['avg_job_satisfaction']} / 4")
+    cols[3].metric("Job Satisfaction", f"{kpis['avg_job_satisfaction']} / 4.0")
     cols[4].metric(
         "Avg Monthly Income",
         f"${kpis['avg_monthly_income']:,.2f}" if kpis["avg_monthly_income"] is not None else "Restricted",
@@ -107,9 +131,12 @@ def render_hr_analytics(user: UserContext, settings: Settings) -> None:
                 x="department",
                 y="headcount",
                 color="attrition_rate_pct",
-                title="Headcount & Attrition Rate (%) by Department",
+                color_continuous_scale=["#0F766E", "#1E3A5F"],
+                text="headcount",
             )
-            st.plotly_chart(fig, use_container_width=True)
+            fig.update_traces(textposition="outside")
+            apply_chart_style(fig, "Headcount & Attrition Rate (%) by Department", "Department", "Employees")
+            st.plotly_chart(fig, width="stretch")
     with c2:
         if not data["by_overtime"].empty:
             fig2 = px.bar(
@@ -117,30 +144,44 @@ def render_hr_analytics(user: UserContext, settings: Settings) -> None:
                 x="overtime_label",
                 y="attrition_rate_pct",
                 color="overtime_label",
-                title="Attrition Rate (%) by Overtime Status",
+                color_discrete_sequence=["#0F766E", "#1E3A5F"],
+                text="attrition_rate_pct",
             )
-            st.plotly_chart(fig2, use_container_width=True)
+            fig2.update_traces(texttemplate="%{text}%", textposition="outside")
+            apply_chart_style(fig2, "Attrition Rate (%) by Overtime Status", "Overtime Group", "Attrition Rate (%)")
+            st.plotly_chart(fig2, width="stretch")
 
-    st.subheader("Department Breakdown")
-    st.dataframe(data["by_department"], use_container_width=True, hide_index=True)
+    t1, t2 = st.tabs(["Department Breakdown", "Leave Summary"])
+    with t1:
+        st.dataframe(data["by_department"], width="stretch", hide_index=True)
+    with t2:
+        if data["leave_summary"].empty:
+            st.info("No leave requests recorded within this scope.")
+        else:
+            st.dataframe(data["leave_summary"], width="stretch", hide_index=True)
 
-    if not data["leave_summary"].empty:
-        st.subheader("Leave Summary")
-        st.dataframe(data["leave_summary"], use_container_width=True, hide_index=True)
+    render_provenance_footer("Source: IBM HR Analytics (synthetic) + internal SQLite workforce & leave records.")
 
 
 def render_project_analytics(user: UserContext, settings: Settings) -> None:
-    st.header("Project Management & Resource Allocation")
-    st.caption("Source: Project Management Dashboard Dataset (97 projects) + employee project allocations.")
-
-    status_filter = st.selectbox(
-        "Filter by Project Status",
-        ["All", "In Progress", "Completed", "Planned", "On Hold", "Cancelled"],
+    render_page_header(
+        "Project Management Analytics",
+        "Portfolio progress, budget vs. actual expense utilization, and team workload allocation.",
     )
+
+    c_f1, c_f2 = st.columns([1, 2])
+    with c_f1:
+        status_filter = st.selectbox(
+            "Project Status",
+            ["All", "In Progress", "Completed", "Planned", "On Hold", "Cancelled"],
+        )
+    with c_f2:
+        search_term = st.text_input("Search Project Name or Manager", placeholder="Type to filter portfolio table...")
+
     data = get_project_analytics(user, status_filter=status_filter, settings=settings)
     kpis = data["kpis"]
     if not kpis:
-        st.info("No projects match the selected filter.")
+        st.info("No projects match the selected status filter.")
         return
 
     c1, c2, c3, c4 = st.columns(4)
@@ -155,31 +196,47 @@ def render_project_analytics(user: UserContext, settings: Settings) -> None:
             data["by_status"],
             names="status",
             values="project_count",
-            title="Projects by Status",
+            hole=0.45,
+            color_discrete_sequence=ENTERPRISE_PALETTE,
         )
-        st.plotly_chart(fig, use_container_width=True)
+        apply_chart_style(fig, "Portfolio Distribution by Status")
+        st.plotly_chart(fig, width="stretch")
     with right:
         if not data["workload"].empty:
+            top_wl = data["workload"].head(12)
             fig2 = px.bar(
-                data["workload"].head(12),
-                x="full_name",
-                y="total_allocation_pct",
+                top_wl,
+                x="total_allocation_pct",
+                y="full_name",
+                orientation="h",
                 color="project_count",
-                title="Top Resource Allocation Load (%)",
+                color_continuous_scale=["#0F766E", "#1E3A5F"],
             )
-            st.plotly_chart(fig2, use_container_width=True)
+            apply_chart_style(fig2, "Top Resource Allocation Load (%)", "Allocation (%)", "Employee")
+            st.plotly_chart(fig2, width="stretch")
+        else:
+            st.info("No resource allocations found for this status filter.")
 
-    st.subheader("Project Portfolio Explorer (Paginated)")
+    st.subheader("Project Portfolio Explorer")
     proj_df = data["projects"]
-    page_size = 15
-    total_pages = max(1, (len(proj_df) - 1) // page_size + 1)
-    page_num = st.number_input("Page", min_value=1, max_value=total_pages, value=1, step=1)
-    start_idx = (page_num - 1) * page_size
-    st.dataframe(
-        proj_df.iloc[start_idx : start_idx + page_size],
-        use_container_width=True,
-        hide_index=True,
-    )
+    if search_term.strip():
+        mask = (
+            proj_df["name"].str.contains(search_term, case=False, na=False)
+            | proj_df["manager_name"].str.contains(search_term, case=False, na=False)
+        )
+        proj_df = proj_df[mask]
+
+    if proj_df.empty:
+        st.info("No projects match your search query.")
+    else:
+        page_size = 15
+        total_pages = max(1, (len(proj_df) - 1) // page_size + 1)
+        page_num = st.number_input("Page", min_value=1, max_value=total_pages, value=1, step=1)
+        start_idx = (page_num - 1) * page_size
+        st.caption(f"Showing {start_idx + 1}–{min(start_idx + page_size, len(proj_df))} of {len(proj_df)} projects")
+        st.dataframe(proj_df.iloc[start_idx : start_idx + page_size], width="stretch", hide_index=True)
+
+    render_provenance_footer("Source: Project Management Dashboard Dataset (97 simulated projects).")
 
 
 def render_financial_analytics(user: UserContext, settings: Settings) -> None:
@@ -189,8 +246,11 @@ def render_financial_analytics(user: UserContext, settings: Settings) -> None:
         st.error(str(exc))
         return
 
-    st.header("Financial Performance Analytics")
-    st.caption("Source: Cleaned Superstore Orders (9,994 verified records; cost derived as Sales - Profit).")
+    render_page_header(
+        "Financial Performance Analytics",
+        "Revenue, derived cost, net profit, and discount margin analysis.",
+        badge="Restricted: HR & Administrator",
+    )
 
     col_f1, col_f2, col_f3 = st.columns(3)
     with col_f1:
@@ -200,27 +260,32 @@ def render_financial_analytics(user: UserContext, settings: Settings) -> None:
     with col_f3:
         region = st.selectbox("Region", ["All", "West", "East", "Central", "South"])
 
+    if start_dt > end_dt:
+        st.warning("Start Date cannot be later than End Date.")
+        return
+
     data = get_financial_analytics(
         user, start_date=start_dt, end_date=end_dt, region_filter=region, settings=settings
     )
     kpis = data["kpis"]
     if not kpis:
-        st.warning("No financial records found in this date range/region.")
+        st.info("No financial records found for the selected date range and region.")
         return
 
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Revenue", f"${kpis['total_revenue']:,.2f}")
-    c2.metric("Cost / Expenses", f"${kpis['total_cost']:,.2f}")
+    c1.metric("Total Revenue", f"${kpis['total_revenue']:,.2f}")
+    c2.metric("Total Cost", f"${kpis['total_cost']:,.2f}")
     c3.metric("Net Profit", f"${kpis['total_profit']:,.2f}")
-    c4.metric("Profit Margin", f"{kpis['profit_margin_pct']}%", f"High Discount (>20%): {kpis['high_discount_orders']}")
+    c4.metric("Profit Margin", f"{kpis['profit_margin_pct']}%", f"Discount >20%: {kpis['high_discount_orders']:,}")
 
     fig_trend = px.line(
         data["monthly_trend"],
         x="order_month",
         y=["revenue", "cost", "profit"],
-        title="Monthly Revenue, Cost & Profit Trend",
+        color_discrete_sequence=ENTERPRISE_PALETTE,
     )
-    st.plotly_chart(fig_trend, use_container_width=True)
+    apply_chart_style(fig_trend, "Monthly Revenue, Cost & Profit Trend", "Month", "Amount (USD)")
+    st.plotly_chart(fig_trend, width="stretch")
 
     c_left, c_right = st.columns(2)
     with c_left:
@@ -229,26 +294,34 @@ def render_financial_analytics(user: UserContext, settings: Settings) -> None:
             x="region",
             y="revenue",
             color="margin_pct",
-            title="Revenue & Margin % by Region",
+            color_continuous_scale=["#1E3A5F", "#0F766E"],
+            text_auto=".2s",
         )
-        st.plotly_chart(fig_reg, use_container_width=True)
+        apply_chart_style(fig_reg, "Revenue & Margin (%) by Region", "Region", "Revenue (USD)")
+        st.plotly_chart(fig_reg, width="stretch")
     with c_right:
         fig_cat = px.bar(
             data["by_category"],
             x="category",
             y="profit",
             color="avg_discount_pct",
-            title="Profit & Average Discount % by Category",
+            color_continuous_scale=["#0F766E", "#1E3A5F"],
+            text_auto=".2s",
         )
-        st.plotly_chart(fig_cat, use_container_width=True)
+        apply_chart_style(fig_cat, "Profit & Avg Discount (%) by Category", "Category", "Profit (USD)")
+        st.plotly_chart(fig_cat, width="stretch")
+
+    render_provenance_footer("Source: Sample Superstore Orders (9,994 cleaned rows; cost = sales - profit).")
 
 
 def render_operations_analytics(user: UserContext, settings: Settings) -> None:
     require_permission(user, "view_ops_analytics")
-    st.header("Business Operations & Supply Chain Analytics")
-    st.caption("Source: USAID / SCMS Supply Chain Delivery Dataset (10,324 shipments).")
+    render_page_header(
+        "Business Operations & Supply Chain Analytics",
+        "Shipment mode performance, freight spend, and on-time delivery SLA adherence.",
+    )
 
-    mode = st.selectbox("Shipment Mode Filter", ["All", "Air", "Truck", "Air Charter", "Ocean", "Unspecified"])
+    mode = st.selectbox("Shipment Mode", ["All", "Air", "Truck", "Air Charter", "Ocean", "Unspecified"])
     data = get_operations_analytics(user, mode_filter=mode, settings=settings)
     kpis = data["kpis"]
     if not kpis:
@@ -256,10 +329,10 @@ def render_operations_analytics(user: UserContext, settings: Settings) -> None:
         return
 
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Total Shipments", f"{kpis['total_shipments']:,}")
-    c2.metric("Shipment Value", f"${kpis['total_shipment_value_usd']:,.2f}")
+    c1.metric("Shipments", f"{kpis['total_shipments']:,}")
+    c2.metric("Total Value (USD)", f"${kpis['total_shipment_value_usd']:,.2f}")
     c3.metric("On-Time Delivery", f"{kpis['on_time_delivery_pct']}%")
-    c4.metric("Avg Delay (Days)", f"{kpis['avg_delay_days']}")
+    c4.metric("Avg Delivery Delay", f"{kpis['avg_delay_days']} days")
 
     l, r = st.columns(2)
     with l:
@@ -268,29 +341,39 @@ def render_operations_analytics(user: UserContext, settings: Settings) -> None:
             x="shipment_mode",
             y="shipments",
             color="avg_freight_usd",
-            title="Shipments & Avg Freight Cost (USD) by Mode",
+            color_continuous_scale=["#0F766E", "#1E3A5F"],
+            text="shipments",
         )
-        st.plotly_chart(fig, use_container_width=True)
+        fig.update_traces(textposition="outside")
+        apply_chart_style(fig, "Shipments & Avg Freight Cost (USD) by Mode", "Shipment Mode", "Shipments")
+        st.plotly_chart(fig, width="stretch")
     with r:
+        top_c = data["top_countries"].sort_values("total_value", ascending=True)
         fig2 = px.bar(
-            data["top_countries"],
-            x="country",
-            y="total_value",
-            title="Top 12 Destination Countries by Shipment Value",
+            top_c,
+            x="total_value",
+            y="country",
+            orientation="h",
+            color_discrete_sequence=["#1E3A5F"],
         )
-        st.plotly_chart(fig2, use_container_width=True)
+        apply_chart_style(fig2, "Top 12 Countries by Shipment Value (USD)", "Shipment Value (USD)", "Country")
+        st.plotly_chart(fig2, width="stretch")
+
+    render_provenance_footer("Source: USAID / SCMS Supply Chain Delivery Dataset (10,324 shipments).")
 
 
 def render_customer_insights(user: UserContext, settings: Settings) -> None:
     require_permission(user, "view_ops_analytics")
-    st.header("Customer Support & CSAT Insights")
-    st.caption("Source: Customer Support Ticket Dataset (8,469 tickets; CSAT evaluated on 2,769 rated tickets).")
+    render_page_header(
+        "Customer Support & CSAT Insights",
+        "Ticket demand, resolution speed, and Customer Satisfaction ratings across priorities and channels.",
+    )
 
-    prio = st.selectbox("Filter by Priority", ["All", "Critical", "High", "Medium", "Low"])
+    prio = st.selectbox("Ticket Priority", ["All", "Critical", "High", "Medium", "Low"])
     data = get_customer_insights(user, priority_filter=prio, settings=settings)
     kpis = data["kpis"]
     if not kpis:
-        st.info("No tickets match the selected priority.")
+        st.info("No support tickets match the selected priority.")
         return
 
     c1, c2, c3, c4 = st.columns(4)
@@ -306,21 +389,28 @@ def render_customer_insights(user: UserContext, settings: Settings) -> None:
             x="ticket_priority",
             y="tickets",
             color="avg_csat",
-            title="Tickets & CSAT by Priority",
+            color_continuous_scale=["#1E3A5F", "#0F766E"],
+            text="tickets",
         )
-        st.plotly_chart(fig, use_container_width=True)
+        fig.update_traces(textposition="outside")
+        apply_chart_style(fig, "Ticket Volume & CSAT by Priority", "Priority", "Tickets")
+        st.plotly_chart(fig, width="stretch")
     with r:
         fig2 = px.bar(
             data["by_channel"],
             x="ticket_channel",
             y="tickets",
             color="avg_csat",
-            title="Tickets & CSAT by Channel",
+            color_continuous_scale=["#1E3A5F", "#0F766E"],
+            text="tickets",
         )
-        st.plotly_chart(fig2, use_container_width=True)
+        fig2.update_traces(textposition="outside")
+        apply_chart_style(fig2, "Ticket Volume & CSAT by Channel", "Channel", "Tickets")
+        st.plotly_chart(fig2, width="stretch")
 
     st.subheader("Ticket Category Breakdown")
-    st.dataframe(data["by_type"], use_container_width=True, hide_index=True)
+    st.dataframe(data["by_type"], width="stretch", hide_index=True)
+    render_provenance_footer("Source: Customer Support Ticket Dataset (8,469 tickets; CSAT on 2,769 rated tickets).")
 
 
 def render_report_center(user: UserContext, settings: Settings) -> None:
@@ -330,46 +420,96 @@ def render_report_center(user: UserContext, settings: Settings) -> None:
         st.error(str(exc))
         return
 
-    st.header("Automated Report Generation (PDF & CSV)")
-    st.caption("Generates deterministic ReportLab PDF and CSV reports with applied filters and timestamps.")
+    render_page_header(
+        "Automated Report Center",
+        "Compile deterministic database KPIs and breakdown tables into downloadable PDF and CSV reports.",
+    )
 
-    available_reports = ["HR & Workforce Report", "Project Portfolio Report", "Supply Chain Operations Report", "Customer Insights Report"]
+    available_reports = [
+        "HR & Workforce Report",
+        "Project Portfolio Report",
+        "Supply Chain Operations Report",
+        "Customer Insights Report",
+    ]
     if user.has_permission("view_financial_analytics"):
         available_reports.append("Financial Performance Report")
 
-    report_choice = st.selectbox("Select Report Domain", available_reports)
+    report_choice = st.selectbox("Report Domain", available_reports)
+
+    dept_filter = "All"
+    proj_status = "All"
+    fin_region = "All"
+    fin_start = date(2014, 1, 1)
+    fin_end = date(2018, 12, 31)
+    ops_mode = "All"
+    csat_prio = "All"
+
+    if report_choice == "HR & Workforce Report":
+        dept_filter = st.selectbox(
+            "Department Filter",
+            ["All", "Research & Development", "Sales", "Human Resources", "Engineering & Operations"],
+        )
+    elif report_choice == "Project Portfolio Report":
+        proj_status = st.selectbox(
+            "Project Status Filter",
+            ["All", "In Progress", "Completed", "Planned", "On Hold", "Cancelled"],
+        )
+    elif report_choice == "Financial Performance Report":
+        fc1, fc2, fc3 = st.columns(3)
+        fin_start = fc1.date_input("Start Date", value=date(2014, 1, 1))
+        fin_end = fc2.date_input("End Date", value=date(2018, 12, 31))
+        fin_region = fc3.selectbox("Region", ["All", "West", "East", "Central", "South"])
+    elif report_choice == "Supply Chain Operations Report":
+        ops_mode = st.selectbox("Shipment Mode", ["All", "Air", "Truck", "Air Charter", "Ocean", "Unspecified"])
+    else:
+        csat_prio = st.selectbox("Ticket Priority", ["All", "Critical", "High", "Medium", "Low"])
+
     narrative = st.text_area(
-        "Optional Executive Note",
+        "Executive Note",
         value="Metrics above are deterministically computed from the verified Enterprise Operations database.",
     )
 
-    if st.button("Generate Report", type="primary"):
+    if st.button("Generate PDF & CSV Report", type="primary"):
         if report_choice == "HR & Workforce Report":
-            res = get_hr_analytics(user, settings=settings)
+            res = get_hr_analytics(user, department_filter=dept_filter, settings=settings)
             tables = {"Department Breakdown": res["by_department"], "Overtime Impact": res["by_overtime"]}
             csv_df = res["by_department"]
+            f_summary = f"Role={user.role}, Department={dept_filter}"
         elif report_choice == "Project Portfolio Report":
-            res = get_project_analytics(user, settings=settings)
+            res = get_project_analytics(user, status_filter=proj_status, settings=settings)
             tables = {"Health Summary": res["by_health"], "Resource Workload": res["workload"].head(15)}
             csv_df = res["projects"]
+            f_summary = f"Status={proj_status}"
         elif report_choice == "Financial Performance Report":
-            res = get_financial_analytics(user, settings=settings)
+            if fin_start > fin_end:
+                st.warning("Start Date cannot be later than End Date.")
+                return
+            res = get_financial_analytics(
+                user, start_date=fin_start, end_date=fin_end, region_filter=fin_region, settings=settings
+            )
             tables = {"Regional Performance": res["by_region"], "Category Performance": res["by_category"]}
             csv_df = res["by_region"]
+            f_summary = f"Dates={fin_start}..{fin_end}, Region={fin_region}"
         elif report_choice == "Supply Chain Operations Report":
-            res = get_operations_analytics(user, settings=settings)
+            res = get_operations_analytics(user, mode_filter=ops_mode, settings=settings)
             tables = {"Shipment Modes": res["by_mode"], "Top Countries": res["top_countries"]}
             csv_df = res["by_mode"]
+            f_summary = f"Shipment Mode={ops_mode}"
         else:
-            res = get_customer_insights(user, settings=settings)
+            res = get_customer_insights(user, priority_filter=csat_prio, settings=settings)
             tables = {"By Priority": res["by_priority"], "By Channel": res["by_channel"]}
             csv_df = res["by_priority"]
+            f_summary = f"Ticket Priority={csat_prio}"
+
+        if not res["kpis"]:
+            st.warning("No records matched the selected filters to build a report.")
+            return
 
         pdf_bytes = build_analytics_pdf_report(
             title=report_choice,
             generated_by=user.display_name,
             role=user.role,
-            filters_summary="Scope enforced by server-side RBAC",
+            filters_summary=f_summary,
             kpis=res["kpis"],
             tables=tables,
             narrative=narrative,
@@ -380,11 +520,13 @@ def render_report_center(user: UserContext, settings: Settings) -> None:
             resource_id=report_choice,
             status="success",
             user=user,
+            details={"filters": f_summary},
             settings=settings,
         )
         st.session_state["last_report_pdf"] = pdf_bytes
         st.session_state["last_report_csv"] = csv_df.to_csv(index=False).encode("utf-8")
         st.session_state["last_report_name"] = report_choice.lower().replace(" ", "_")
+        st.success(f"Generated {report_choice} ({f_summary}).")
 
     if "last_report_pdf" in st.session_state:
         fname = st.session_state["last_report_name"]

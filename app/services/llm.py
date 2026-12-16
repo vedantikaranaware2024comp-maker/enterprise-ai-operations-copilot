@@ -296,7 +296,7 @@ class LocalFallbackLLMClient(BaseLLMClient):
             sub_tasks = ["workflow"]
         elif _has_any([
             "policy", "handbook", "guideline", "guidelines", "procedure", "document",
-            "benefits", "pto", "conduct", "remote work", "android", "wallpaper",
+            "benefits", "pto", "conduct", "remote work",
             "sla", "sop", "expense", "reimbursable", "professional development",
             "maternity", "paternity",
         ]):

@@ -13,10 +13,10 @@ All datasets used in this application are legally accessible public/open dataset
 | **Sample Superstore Sales Dataset** (`superstore_sales.csv`) | Revenue, sales orders, discounts, profit, regions | Tableau Software BI benchmark dataset, raw mirror `leonism/sample-superstore` | Public Domain / Tableau educational sample | **Simulated** | 10,800 / 21 | 9,994 *(806 non-order sheet rows removed)* |
 | **SCMS Supply Chain Delivery Dataset** (`scms_supply_chain.csv`) | Supply chain shipments, freight, lead times | USAID / JSI Supply Chain Management System (`SCMS Dataset.csv`), mirror `Prashant-Abbi/Supply-Chain-Management` | Public U.S. government / open health logistics dataset | **Historical / Anonymized Operational** | 10,324 / 33 | 10,324 |
 | **Customer Support Ticket Dataset** (`customer_support_tickets.csv`) | Support tickets, SLA response/resolution, CSAT | Kaggle Customer Support Ticket dataset mirror `sksubhadeep/Customer-Ticket-Analysis` | Public Kaggle educational dataset | **Synthetic** (`@example.com` emails) | 8,469 / 17 | 8,469 *(PII excluded from SQL allowlist)* |
-| **Original Demo Employee CSVs** (`data/sample/employee_*.csv`) | Legacy demo employees, leaves, project assignments | Original repository (`employee_details.csv`, `employee_leaves.csv`, `employee_projects.csv`) | Author-created toy demo data | **Synthetic** | 4–5 rows each | Used to seed initial sample leave requests & normalized employee assignments |
-| **OpenGov Foundation HR Manual** (`opengov_hr_manual.md`) | Workplace policy & HR handbook | GitHub `opengovfoundation/hr-manual` | CC0 / Public Domain open-source template | **Public Open-Source Policy Manual** | 252 lines | Indexed in ChromaDB (`all` roles) |
-| **Enterprise Policy & SOP Docs** (`data/documents/*.md`) | Leave policy, Security/RBAC, Confidential HR guidelines, Ops SOP | Authored specifically to align with the Copilot's DB schema & RBAC policies | Project MIT / educational docs | **Simulated Enterprise Policies** | 4 Markdown docs | Indexed in ChromaDB with role metadata |
-| **Android Guide PDF** (`Android_guide.pdf`) | Legacy RAG demo PDF | Preserved from original repository | Public device user guide | **Public Documentation** | 62 pages (2.8 MB) | Indexed in ChromaDB (`all` roles) |
+| **Original Demo Employee CSVs** *(Archived)* (`archive/sample_experiments/employee_*.csv`) | Legacy toy employee/leave/project CSVs | Original repository | Author-created toy demo data | **Synthetic / Experimental** | 4–5 rows each | **Archived** (unused by `etl.py`; kept out of active app) |
+| **OpenGov Foundation HR Manual** (`data/documents/opengov_hr_manual.md`) | Workplace policy & HR handbook | GitHub `opengovfoundation/hr-manual` | CC0 / Public Domain open-source template | **Public Open-Source Policy Manual** | 252 lines | Indexed in ChromaDB (`all` roles, 36 chunks) |
+| **Enterprise Policy & SOP Docs** (`data/documents/*.md`) | Leave policy, Security/RBAC, Confidential HR guidelines, Ops SOP | Authored specifically to align with the Copilot's DB schema & RBAC policies | Project MIT / educational docs | **Simulated Enterprise Policies** | 4 Markdown docs | Indexed in ChromaDB with role metadata (17 chunks) |
+| **Android Guide PDF** *(Archived)* (`archive/reference_docs/Android_guide.pdf`) | Legacy RAG demo PDF from early prototype | Preserved from original repository | Public device user guide | **Obsolete / Unrelated** | 62 pages (2.8 MB) | **Removed from ChromaDB & `data/documents/`** |
 
 ---
 
@@ -34,9 +34,9 @@ All datasets used in this application are legally accessible public/open dataset
 4. **`customer_support_tickets.csv` (8,469 rows):**
    - **Observed issue:** Only closed/resolved tickets (2,769 rows) have `Customer Satisfaction Rating` and `Time to Resolution`; 5,700 open/pending tickets legitimately have `NULL` resolution and CSAT. `Customer Email` contains synthetic `@example.com` strings.
    - **Cleaning applied:** Preserve `NULL` CSAT for unresolved tickets (so `AVG(csat_score)` is never skewed by zero-filling!); exclude `customer_email` and `customer_name` from Database Agent SQL allowlists as a PII-hygiene rule.
-5. **Original `data/sample/employee_leaves.csv` & `employee_projects.csv`:**
-   - **Observed issue:** `employee_leaves.csv` contained orphan `employee_id = 105` missing from `employee_details.csv` (101–104); `employee_projects.csv` had a leading blank line.
-   - **Cleaning applied:** Map seeded sample users/employees cleanly onto the normalized `employees` table (backed by `ibm_hr_attrition.csv` + named demo accounts for `Employee`, `Manager`, `HR`, `Administrator` personas) so all foreign keys remain 100% valid.
+5. **Archived Experimental Files (`archive/sample_experiments/` & `archive/reference_docs/`):**
+   - **Classification:** Unused/obsolete experimental data (`employee_details.csv`, `employee_leaves.csv`, `employee_projects.csv`, and `Android_guide.pdf`).
+   - **Action taken:** Removed `android_guide` chunks (114 chunks) safely from persistent ChromaDB + `document_records`, moved `Android_guide.pdf` to `archive/reference_docs/`, and moved legacy toy CSVs to `archive/sample_experiments/`. Active ChromaDB now contains strictly the 5 enterprise policy/handbook documents (53 chunks).
 
 ---
 

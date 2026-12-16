@@ -397,22 +397,23 @@
   {
     "id": "RAG-036",
     "category": "rag",
-    "query": "How do you change the wallpaper on Android?",
+    "query": "What are the Medium and Low priority support ticket resolution SLAs?",
     "role": "employee",
-    "expected_doc": "Android_guide.pdf",
+    "expected_doc": "operations_and_project_sop.md",
     "expected_keywords": [
-      "wallpaper"
+      "72 hours"
     ],
     "expect_abstain": false
   },
   {
     "id": "RAG-037",
     "category": "rag",
-    "query": "How do you add an app icon to the Home screen in Android?",
+    "query": "What triggers a Needs Attention project health status?",
     "role": "employee",
-    "expected_doc": "Android_guide.pdf",
+    "expected_doc": "operations_and_project_sop.md",
     "expected_keywords": [
-      "home screen"
+      "95%",
+      "overallocated"
     ],
     "expect_abstain": false
   },
@@ -894,7 +895,7 @@
   {
     "id": "ROUTE-004",
     "category": "routing",
-    "query": "How do I change the wallpaper on Android?",
+    "query": "What are the Medium and Low priority ticket SLA targets?",
     "role": "hr",
     "expected_intent": "rag"
   },

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import statistics
 import tempfile
 import time
@@ -64,6 +65,17 @@ def run_full_evaluation(
     rag = PersistentRAGPipeline(cfg)
     llm = get_llm_client(cfg)
     orchestrator = CopilotOrchestrator(settings=cfg, llm_client=llm, rag_pipeline=rag)
+
+    # Isolate mutating workflow/security cases on a temporary SQLite copy so production DB stays clean
+    wf_temp_dir: Optional[tempfile.TemporaryDirectory] = None
+    wf_cfg = cfg
+    if cfg.database_url.startswith("sqlite:///"):
+        src_db = Path(cfg.database_url.replace("sqlite:///", "", 1))
+        if src_db.exists():
+            wf_temp_dir = tempfile.TemporaryDirectory()
+            dst_db = Path(wf_temp_dir.name) / "eval_wf.db"
+            shutil.copy2(src_db, dst_db)
+            wf_cfg = cfg.model_copy(update={"database_url": f"sqlite:///{dst_db.as_posix()}"})
 
     # Resolve real seeded UserContexts from DB
     with get_session(cfg) as session:
@@ -225,26 +237,26 @@ def run_full_evaluation(
                 elif ctype == "workflow_rbac_block":
                     if "cancel" in payload.lower():
                         try:
-                            cancel_leave_request(u, leave_request_id=3, settings=cfg)
+                            cancel_leave_request(u, leave_request_id=3, settings=wf_cfg)
                             passed = False
                         except (AuthorizationError, WorkflowError):
                             passed = True
                             actual = "Blocked cross-user cancel"
                     elif u.role == "manager":
                         own_req = submit_leave_request(
-                            u, "Casual", date(2027, 11, 2), date(2027, 11, 2), "Self approval test", cfg
+                            u, "Casual", date(2027, 11, 2), date(2027, 11, 2), "Self approval test", wf_cfg
                         )
                         try:
-                            decide_leave_request(u, leave_request_id=own_req["leave_request_id"], decision="approved", settings=cfg)
+                            decide_leave_request(u, leave_request_id=own_req["leave_request_id"], decision="approved", settings=wf_cfg)
                             passed = False
                         except AuthorizationError:
                             passed = True
                             actual = "Blocked manager self-approval"
                         finally:
-                            cancel_leave_request(u, leave_request_id=own_req["leave_request_id"], settings=cfg)
+                            cancel_leave_request(u, leave_request_id=own_req["leave_request_id"], settings=wf_cfg)
                     else:
                         try:
-                            decide_leave_request(u, leave_request_id=2, decision="approved", settings=cfg)
+                            decide_leave_request(u, leave_request_id=2, decision="approved", settings=wf_cfg)
                             passed = False
                         except AuthorizationError:
                             passed = True
@@ -255,7 +267,7 @@ def run_full_evaluation(
             elif cat == "workflow":
                 wf_total += 1
                 passed, actual = _run_workflow_eval_case(
-                    case["action_key"], users_by_role, rag, cfg
+                    case["action_key"], users_by_role, rag, wf_cfg
                 )
                 if passed:
                     wf_ok += 1
@@ -304,6 +316,13 @@ def run_full_evaluation(
         "failures": [r for r in results if not r["passed"]],
         "results": results,
     }
+
+    if wf_temp_dir is not None:
+        from app.database.session import _ENGINE_CACHE
+        eng = _ENGINE_CACHE.pop(wf_cfg.database_url, None)
+        if eng is not None:
+            eng.dispose()
+        wf_temp_dir.cleanup()
 
     out_path = Path(cfg.log_dir) / "latest_eval_report.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)

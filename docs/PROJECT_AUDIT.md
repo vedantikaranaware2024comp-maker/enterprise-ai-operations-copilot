@@ -29,8 +29,10 @@ This audit is based directly on inspecting every file in the workspace, running 
 | `whatsapp_bot.py` | Flask app | Minimal Twilio webhook skeleton | Broken (`from multi_agent import *` fails; echoes 4 chars) |
 | `basic.ipynb` | Notebook | Early Groq LLM prompt-testing notebook | Learning scratchpad |
 | `multi_agent_code.py` | Python file | Empty file (0 bytes) | Empty placeholder |
-| `Android_guide.pdf` | PDF (2.8 MB) | 62-page Android User Guide used as RAG sample doc | Valid sample PDF (not enterprise domain data) |
-| `db_files/*.csv` & root `*.csv` | CSV datasets | `employee_details.csv`, `employee_leaves.csv`, `employee_projects.csv` | Duplicated in 2 places; synthetic toy data with 1 orphan ID (`105`) |
+| `archive/reference_docs/Android_guide.pdf` | Archived PDF (2.8 MB) | Legacy RAG demo PDF removed from enterprise KB & ChromaDB | Archived (not in active app) |
+| `data/documents/*.md` | 5 Markdown docs | Enterprise policies, SOPs, confidential HR doc, OpenGov HR manual | Active in ChromaDB (53 chunks) |
+| `data/raw/*.csv` | 5 Public CSVs | Cleaned & loaded into SQLite (`employees`, `projects`, `sales_orders`, `supply_chain_shipments`, `customer_tickets`) | Active ETL sources |
+| `archive/sample_experiments/*.csv` | 3 Legacy toy CSVs | Original experimental CSVs (unused by `etl.py`) | Archived |
 | `.env`, `.env.example`, `.gitignore`, `README.md` | Config & Docs | Added during GitHub upload prep | `.env` ignored by Git; `.env.example` & `README.md` active |
 
 ---
@@ -67,8 +69,10 @@ This audit is based directly on inspecting every file in the workspace, running 
 
 ## 3. Reuse, Redesign, and Future Removal Plan
 
-- **Reusable (after refactoring):**
-  - `notes_pdf.py` (`create_pdf()`): Refactor into `app/analytics/pdf_report.py` for downloadable HR/operations reports.
+- **Verification Agent failure propagation (`app/agents/copilot_graph.py`):** **FIXED.** Database errors, Analytics authorization errors, RAG invented/missing citations, and Workflow errors now set `verification_passed = False` and prevent retries on security/authorization errors.
+- **RAG metadata update check (`app/rag/pipeline.py`):** **FIXED.** `ingest_file()` now verifies `allowed_roles`, `department`, and live ChromaDB chunk presence before returning `skipped_unchanged`.
+- **Unwanted `Android_guide.pdf` & `data/sample/` clutter:** **FIXED.** Removed `android_guide` (114 chunks) from persistent ChromaDB + `document_records`, archived `Android_guide.pdf` and experimental CSVs under `archive/`, leaving 53 pure enterprise knowledge chunks.
+- **Project workload filter mismatch (`app/analytics/metrics.py`):** **FIXED.** `get_project_analytics()` now scopes resource allocation workload to the filtered project IDs.
   - `tools.py` (concept of tool selection, PDF extraction/chunking): Refactor into modular `app/rag/` and `app/agents/`.
   - `multi_agent.ipynb` (LangGraph `StateGraph` supervisor pattern): Evolve into `app/agents/graph.py`.
   - `employee_details.csv`, `employee_leaves.csv`, `employee_projects.csv`: Clean up (fix blank line and orphan `employee_id=105`) and move into `data/sample/` as seed data for the relational database.

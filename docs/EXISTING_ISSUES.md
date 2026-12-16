@@ -6,12 +6,15 @@ Every issue below was observed directly in the repository files, Python checks, 
 
 ## Critical Security & Safety Issues
 
-| ID | File(s) | Issue | Risk | Planned Fix |
-|---|---|---|---|---|
-| SEC-01 | `query_generator.py`, `employee_data_agent.py`, `query_gen_app.py` | Arbitrary code execution via `exec()` on LLM output (`query_gen_app.py` does not even strip code fences). | **Critical (RCE):** Prompt injection or malformed LLM output can run arbitrary Python/OS commands or read `.env`. | Delete `exec()`-based querying; replace with read-only validated SQL over parameterized queries (`Phase 5`). |
-| SEC-02 | `first_app.py`, `interview.py`, `notes_app.py`, `notes_pdf.py`, `basic.ipynb` | Previously contained a hardcoded Groq API key (`gsk_...`). Cleaned before initial Git commit `9aefce0`. | **High:** Key was stored in local files and is expired/compromised. | Keep `load_dotenv()` everywhere; rotate key in Groq Console; enforce secret scanning in tests (`Phase 1`). |
-| SEC-03 | `chatbot.py`, `tools.py`, `multi_agent.ipynb` | No authentication, user identity, or Role-Based Access Control (RBAC). | **High:** Any user can read salary data, leave records, and all documents. | Implement hashed password auth, sessions, and server-side RBAC across UI, RAG, SQL, and workflows (`Phase 8`). |
-| SEC-04 | `tools.py` (`rag_tool`) | No metadata access filtering on ChromaDB chunks. | **High:** Confidential HR/admin docs would leak into employee answers. | Store `department` and `allowed_roles` metadata and enforce Chroma `where` filters server-side (`Phase 3`, `Phase 8`). |
+| ID | File(s) | Issue | Resolution Status |
+|---|---|---|---|
+| SEC-01 | Legacy `query_generator.py`, `employee_data_agent.py`, `query_gen_app.py` | Arbitrary Python `exec()` on LLM output | **Resolved:** Legacy files archived; active paths use `sqlglot` AST read-only SQL (`app/database/sql_guard.py`). |
+| SEC-02 | Legacy 5 prototype files | Hardcoded Groq API key | **Resolved:** Cleaned prior to initial Git commit; `.env` gitignored; logger redacts keys. |
+| SEC-03 | Legacy `chatbot.py`, `tools.py` | No auth/RBAC | **Resolved:** `bcrypt` + HMAC sessions + server-side RBAC (`app/auth/security.py`). |
+| SEC-04 | Legacy `tools.py` | No ChromaDB RBAC filtering | **Resolved:** Role boolean flags filtered inside Chroma `where` clauses (`app/rag/pipeline.py`). |
+| VER-01 | `app/agents/copilot_graph.py` | Verification Agent previously logged DB/Analytics errors without setting `verification_passed = False` | **Resolved:** Errors, missing SQL/KPIs, and ungrounded inline citations now fail verification (`False`). |
+| RAG-04 | `app/rag/pipeline.py` & `data/documents/` | Unwanted `Android_guide.pdf` (114 chunks) and missing metadata-change re-index check | **Resolved:** Removed `android_guide` from ChromaDB, archived PDF, and verified `allowed_roles`/`department`/chunks before skipping. |
+| AN-01 | `app/analytics/metrics.py` | `get_project_analytics` workload did not filter by `status_filter` | **Resolved:** Resource allocation filtered to matching `proj_df["id"]`. |
 
 ---
 

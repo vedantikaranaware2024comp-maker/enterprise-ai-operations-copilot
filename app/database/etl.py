@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import secrets
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
 from typing import Dict, Optional
 
@@ -31,7 +31,6 @@ from app.database.session import get_session, init_db
 logger = get_logger(__name__)
 
 RAW_DIR = BASE_DIR / "data" / "raw"
-SAMPLE_DIR = BASE_DIR / "data" / "sample"
 
 
 def hash_password(plain_password: str) -> str:
@@ -89,7 +88,6 @@ def clean_superstore_dataframe(csv_path: Path) -> pd.DataFrame:
 def seed_database(
     settings: Optional[Settings] = None,
     raw_dir: Optional[Path] = None,
-    sample_dir: Optional[Path] = None,
     load_large_analytics: bool = True,
 ) -> Dict[str, int]:
     """Initialize schema and populate cleaned enterprise demonstration datasets.
@@ -98,7 +96,6 @@ def seed_database(
     """
     cfg = settings or get_settings()
     rdir = raw_dir or RAW_DIR
-    sdir = sample_dir or SAMPLE_DIR
     init_db(cfg)
 
     counts: Dict[str, int] = {}
