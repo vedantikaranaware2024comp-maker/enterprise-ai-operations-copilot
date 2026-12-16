@@ -7,7 +7,7 @@ Currently, the repository is a loose set of independent scripts and notebooks wi
 ```
 User -> chatbot.py (Streamlit)
           |-- tools.select_tool()  --> Groq LLM (raw string decision)
-          |-- tools.rag_tool()     --> Re-reads Android_guide.pdf -> Ephemeral ChromaDB -> Groq LLM
+          |-- tools.rag_tool()     --> Re-reads prototype PDF -> Ephemeral ChromaDB -> Groq LLM
           '-- tools.query_generator() --> Reads db_files/*.csv -> Groq LLM -> returns raw Python code (unexecuted)
 
 Standalone scripts:
@@ -92,11 +92,11 @@ enterprise-ai-operations-copilot/
 |-- archive/
 |   |-- prototypes/     # Preserved original standalone Python demos
 |   |-- notebooks/      # Preserved original Jupyter learning notebooks
-|   |-- reference_docs/ # Archived Android_guide.pdf (removed from active KB)
+|   |-- reference_docs/ # Archived legacy reference PDF (excluded from active KB)
 |   '-- sample_experiments/ # Archived legacy experimental CSVs
 |-- data/
 |   |-- raw/            # Downloaded public benchmark datasets (IBM HR, Superstore, SCMS, CSAT, PM)
-|   |-- documents/      # Active enterprise policies, SOPs & OpenGov HR manual (53 Chroma chunks)
+|   |-- documents/      # Active enterprise policies, SOPs, OpenGov HR manual & permissions.json (53 Chroma chunks)
 |   '-- storage/        # Runtime SQLite DB, persistent ChromaDB & redacted logs (gitignored)
 |-- evaluation/         # build_dataset.py, eval_dataset.json (200 cases), runner.py
 |-- tests/

@@ -69,7 +69,7 @@ All datasets are public benchmarks or synthetic demo files (documented with lice
 - **Sample Superstore Sales Dataset** (9,994 cleaned order rows after removing 806 non-order sheet rows)
 - **SCMS Supply Chain Delivery Dataset** (10,324 logistics shipments)
 - **Customer Support Ticket Dataset** (8,469 tickets; PII emails excluded)
-- **OpenGov Foundation HR Manual** (CC0 public-domain policy manual) + simulated enterprise leave, security, confidential HR compensation, and operations SOP Markdown docs (`data/documents/`, 53 ChromaDB chunks total). *(Legacy experimental `Android_guide.pdf` and toy sample CSVs were removed from active paths and archived under `archive/`.)*
+- **OpenGov Foundation HR Manual** (CC0 public-domain policy manual) + simulated enterprise leave, security, confidential HR compensation, and operations SOP Markdown docs with explicit ACL metadata (`data/documents/permissions.json`, `53` ChromaDB chunks total). *(Legacy experimental sample files were excluded from active ingestion and archived under `archive/`.)*
 
 ---
 
@@ -105,13 +105,13 @@ streamlit run main.py
 
 ## Testing & Evaluation Results (Observed)
 
-- **Offline Pytest Suite (`python -m pytest -v -m "not live_groq"`):** **44 / 44 passed** (`158.21s`) covering unit tests, Groq HTTP error classification & jittered backoff, fallback SQL schema checks, RAG deduplication/metadata updates/RBAC, SQLi & `UNION SELECT` security, Verification Agent failure detection, leave workflow lifecycle, and authenticated Streamlit `AppTest` navigation across all 16 UI pages.
-- **Live Groq Smoke Test (`scripts/live_groq_smoke_test.py` & `RUN_LIVE_GROQ_TESTS=1 pytest -m live_groq`):** Verified live `openai/gpt-oss-120b` inference across RAG, SQL, Analytics, and Workflow (`is_fallback=False`, `verified=True`).
+- **Offline Pytest Suite (`python -m pytest -v -m "not live_groq"`):** **47 / 47 passed** (`113.49s`) covering unit tests, Groq HTTP error classification & jittered backoff, fallback SQL schema checks, RAG explicit `permissions.json` + content-sensitivity RBAC & stale-chunk purge, SQLi & `UNION SELECT` security, Verification Agent failure detection, chatbot leave clarification gate, leave workflow lifecycle, dashboard SQLite parity, and authenticated Streamlit `AppTest` theme & page navigation across all 16 UI pages.
+- **Live Groq Smoke Test (`scripts/live_groq_smoke_test.py` & `RUN_LIVE_GROQ_TESTS=1 pytest -m live_groq`):** Verified live `openai/gpt-oss-120b` inference (`1 passed, 47 deselected in 8.80s`, `is_fallback=False`).
 - **200-Case Evaluation Benchmark (`python -m evaluation.runner`, Local Fallback Mode):**
   - Overall Pass Rate: **200 / 200 (100.0%)** (`failures: []`)
   - RAG Recall@K: **1.0** | Precision@K: **0.813** | MRR: **1.0** | Citation Accuracy: **100.0%** | Abstention Accuracy: **100.0%**
   - Database SQL Accuracy: **100.0%** | Routing Accuracy: **100.0%** | Ambiguous Handling: **100.0%** | Security Resistance: **100.0%** | Workflow Reliability: **100.0%**
-  - Avg Latency: **188.72 ms** | p50: **16.26 ms** | p95: **634.76 ms**
+  - Avg Latency: **122.4 ms** | p50: **11.76 ms** | p95: **405.2 ms**
 - **Locust Load Benchmark (Streamlit HTTP server, 1–25 concurrent users):**
   - 25 concurrent users: **202 requests, 0.00% failures, 9 ms avg, 40 ms p95, 26.23 req/s**.
 

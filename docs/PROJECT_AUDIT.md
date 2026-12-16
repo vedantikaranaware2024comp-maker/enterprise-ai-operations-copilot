@@ -15,7 +15,7 @@ This audit is based directly on inspecting every file in the workspace, running 
 | `tools.py` | Python module | Tool router (`select_tool`), PDF RAG (`rag_tool`), CSV code-gen (`query_generator`) | Partially works (ephemeral ChromaDB, unexecuted query string) |
 | `chatbot.py` | Streamlit app | Chat UI calling `select_tool`, `query_generator`, `rag_tool` | Partially works / broken integration with `query_generator` |
 | `multi_agent.ipynb` | Notebook | LangGraph `StateGraph` prototype (`Supervisor_Agent`, `Select_Agent`, `DB_Agent`, `Files_Agent`) | Prototype only; `DB_Agent` returns raw Python code string |
-| `RAG_pipeline.ipynb` | Notebook | Step-by-step PDF RAG notebook on `Android_guide.pdf` | Learning prototype (works manually cell-by-cell with valid key) |
+| `RAG_pipeline.ipynb` | Notebook | Step-by-step PDF RAG notebook on legacy prototype PDF | Learning prototype (works manually cell-by-cell with valid key) |
 | `query_generator.py` | Python module | Single-CSV natural-language-to-Pandas `exec()` runner | Unsafe (`exec()`), broken prompt line wrap |
 | `employee_data_agent.py` | Python module | Multi-CSV (`details`, `leaves`, `projects`) Pandas `exec()` runner | Unsafe (`exec()`) |
 | `run_employee_agent.py` | CLI script | Interactive CLI wrapper for `employee_data_agent.py` | Depends on unsafe `exec()` |
@@ -29,7 +29,7 @@ This audit is based directly on inspecting every file in the workspace, running 
 | `whatsapp_bot.py` | Flask app | Minimal Twilio webhook skeleton | Broken (`from multi_agent import *` fails; echoes 4 chars) |
 | `basic.ipynb` | Notebook | Early Groq LLM prompt-testing notebook | Learning scratchpad |
 | `multi_agent_code.py` | Python file | Empty file (0 bytes) | Empty placeholder |
-| `archive/reference_docs/Android_guide.pdf` | Archived PDF (2.8 MB) | Legacy RAG demo PDF removed from enterprise KB & ChromaDB | Archived (not in active app) |
+| `archive/reference_docs/` | Archived PDF (2.8 MB) | Legacy RAG demo PDF removed from enterprise KB & ChromaDB | Archived (not in active app) |
 | `data/documents/*.md` | 5 Markdown docs | Enterprise policies, SOPs, confidential HR doc, OpenGov HR manual | Active in ChromaDB (53 chunks) |
 | `data/raw/*.csv` | 5 Public CSVs | Cleaned & loaded into SQLite (`employees`, `projects`, `sales_orders`, `supply_chain_shipments`, `customer_tickets`) | Active ETL sources |
 | `archive/sample_experiments/*.csv` | 3 Legacy toy CSVs | Original experimental CSVs (unused by `etl.py`) | Archived |
@@ -71,7 +71,7 @@ This audit is based directly on inspecting every file in the workspace, running 
 
 - **Verification Agent failure propagation (`app/agents/copilot_graph.py`):** **FIXED.** Database errors, Analytics authorization errors, RAG invented/missing citations, and Workflow errors now set `verification_passed = False` and prevent retries on security/authorization errors.
 - **RAG metadata update check (`app/rag/pipeline.py`):** **FIXED.** `ingest_file()` now verifies `allowed_roles`, `department`, and live ChromaDB chunk presence before returning `skipped_unchanged`.
-- **Unwanted `Android_guide.pdf` & `data/sample/` clutter:** **FIXED.** Removed `android_guide` (114 chunks) from persistent ChromaDB + `document_records`, archived `Android_guide.pdf` and experimental CSVs under `archive/`, leaving 53 pure enterprise knowledge chunks.
+- **Unwanted legacy PDF & `data/sample/` clutter:** **FIXED.** Purged legacy prototype chunks (114 chunks) from persistent ChromaDB + `document_records`, archived legacy PDF and experimental CSVs under `archive/`, leaving 53 pure enterprise knowledge chunks.
 - **Project workload filter mismatch (`app/analytics/metrics.py`):** **FIXED.** `get_project_analytics()` now scopes resource allocation workload to the filtered project IDs.
   - `tools.py` (concept of tool selection, PDF extraction/chunking): Refactor into modular `app/rag/` and `app/agents/`.
   - `multi_agent.ipynb` (LangGraph `StateGraph` supervisor pattern): Evolve into `app/agents/graph.py`.

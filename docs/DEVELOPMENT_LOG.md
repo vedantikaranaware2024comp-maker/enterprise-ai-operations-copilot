@@ -5,7 +5,7 @@ Chronological engineering log recording real milestones, observed bugs, and fixe
 ---
 
 ## 2026-12-14 — Initial Git Upload & Phase 0 Audit
-- Audited all 13 Python scripts, 4 Jupyter notebooks, `Android_guide.pdf`, and original demo CSVs (`employee_details.csv`, `employee_leaves.csv`, `employee_projects.csv`).
+- Audited all 13 Python scripts, 4 Jupyter notebooks, legacy prototype PDF, and original demo CSVs (`employee_details.csv`, `employee_leaves.csv`, `employee_projects.csv`).
 - Identified and removed a hardcoded Groq API key from 5 files prior to initial GitHub commit `9aefce0` (`git log -p --all` verified 0 secrets in history).
 - Created Phase 0 architecture and audit documentation (`PROJECT_AUDIT.md`, `EXISTING_ISSUES.md`, `ARCHITECTURE.md`, `TECH_STACK.md`, `DEVELOPMENT_ROADMAP.md`).
 
@@ -38,7 +38,7 @@ Chronological engineering log recording real milestones, observed bugs, and fixe
 - Added mocked Groq error/retry tests, fallback SQL schema tests (`tests/unit/test_groq_and_fallback_sql.py`), authenticated Streamlit `AppTest` flow, and optional live Groq smoke test (`scripts/live_groq_smoke_test.py`, `tests/integration/test_live_groq_smoke.py`).
 
 ## 2026-12-16 — Phase 2–8 Audit, Bug Fixes & Enterprise UI/UX Redesign
-- **Dataset & KB Cleanup:** Safely deleted `android_guide` (114 chunks) from ChromaDB + `document_records`, archived `Android_guide.pdf` and `data/sample/*.csv` into `archive/`, removed unused `SAMPLE_DIR` in `etl.py`, and cleaned 32 leftover evaluation leave rows from `copilot.db`.
+- **Dataset & KB Cleanup:** Safely purged 114 legacy prototype chunks from ChromaDB + `document_records`, archived legacy reference PDF and `data/sample/*.csv` into `archive/`, removed unused `SAMPLE_DIR` in `etl.py`, and cleaned 32 leftover evaluation leave rows from `copilot.db`.
 - **Verification & RAG Fixes:** Fixed `verification_node()` in `app/agents/copilot_graph.py` so DB, Analytics, RAG, and Workflow errors set `verification_passed = False` and reject invented inline citations; updated `ingest_file()` to check role/department metadata and chunk existence before skipping; isolated `evaluation/runner.py` workflow tests onto a temporary SQLite copy.
 - **Analytics Fix:** Scoped `get_project_analytics()` resource workload to filtered project IDs and role-scoped `pending_leave_approvals` in `get_executive_kpis()`.
 - **Enterprise UI/UX Redesign:** Added `.streamlit/config.toml` and `app/ui/theme.py` (deep navy sidebar `#0F172A`, clean `#F8FAFC`/`#FFFFFF` surfaces, restrained teal `#0F766E` accent, unified Plotly chart theme), redesigned all 16 pages including Login, Executive Dashboard, AI Operations Assistant (Markdown SQL tables + Execution Trace), Knowledge Base (Upload & Delete), Report Center filters, and replaced deprecated `use_container_width`.

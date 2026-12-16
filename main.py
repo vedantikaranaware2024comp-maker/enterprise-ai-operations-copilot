@@ -40,7 +40,7 @@ from app.ui.pages_operations import (
     render_knowledge_base,
     render_leave_management,
 )
-from app.ui.theme import inject_enterprise_theme
+from app.ui.theme import inject_enterprise_theme, render_page_header
 
 
 @st.cache_resource
@@ -55,16 +55,13 @@ def _bootstrap_system() -> Settings:
 
 
 def _render_login(settings: Settings) -> None:
-    st.title("Enterprise AI Operations Copilot")
-    st.markdown(
-        '<p class="eoc-subtitle">Unified internal intelligence, deterministic analytics, '
-        'role-filtered RAG, and human-approved workflows.</p>',
-        unsafe_allow_html=True,
-    )
-    st.divider()
-
     cfg_status = validate_startup_config(settings)
     diag = get_provider_diagnostics(settings)
+    render_page_header(
+        "Enterprise AI Operations Copilot",
+        "Unified internal intelligence, deterministic analytics, role-filtered RAG, and human-approved workflows.",
+        badge=f"LLM: {diag['active_provider']} | {diag['active_model']}",
+    )
     for err in cfg_status.errors:
         st.error(err)
     for warn in cfg_status.warnings:

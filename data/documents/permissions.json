@@ -1,0 +1,36 @@
+{
+  "version": "1.0",
+  "default_unlisted_roles": ["hr", "administrator"],
+  "documents": {
+    "enterprise_leave_and_attendance_policy.md": {
+      "doc_code": "POL-HR-001",
+      "department": "Human Resources",
+      "sensitivity": "internal_public",
+      "allowed_roles": ["employee", "manager", "hr", "administrator"]
+    },
+    "hr_executive_compensation_guidelines.md": {
+      "doc_code": "POL-HR-CONF-003",
+      "department": "Human Resources",
+      "sensitivity": "restricted",
+      "allowed_roles": ["hr", "administrator"]
+    },
+    "opengov_hr_manual.md": {
+      "doc_code": "POL-HR-002",
+      "department": "Human Resources",
+      "sensitivity": "internal_public",
+      "allowed_roles": ["employee", "manager", "hr", "administrator"]
+    },
+    "operations_and_project_sop.md": {
+      "doc_code": "SOP-OPS-004",
+      "department": "Operations & Engineering",
+      "sensitivity": "internal_public",
+      "allowed_roles": ["employee", "manager", "hr", "administrator"]
+    },
+    "security_and_data_governance_policy.md": {
+      "doc_code": "POL-SEC-002",
+      "department": "Security & IT Governance",
+      "sensitivity": "internal_public",
+      "allowed_roles": ["employee", "manager", "hr", "administrator"]
+    }
+  }
+}

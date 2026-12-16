@@ -58,7 +58,7 @@ def get_executive_kpis(user: UserContext, settings: Optional[Settings] = None) -
 
     active_emps = int((emp_df["status"] == "Active").sum()) if not emp_df.empty else 0
     total_emps = int(len(emp_df))
-    attrition_pct = round((emp_df["attrition"].sum() / total_emps) * 100.0, 2) if total_emps else 0.0
+    attrition_pct = round(float(emp_df["attrition"].sum() / total_emps) * 100.0, 2) if total_emps else 0.0
 
     total_projects = int(len(proj_df))
     at_risk_projects = int((proj_df["overall_health"] == "Needs Attention").sum()) if not proj_df.empty else 0
@@ -114,12 +114,17 @@ def get_hr_analytics(
                 stmt = stmt.where(Employee.id == user.employee_id)
         df = pd.read_sql(stmt, session.bind)
 
-        leave_stmt = select(
-            LeaveRequest.leave_type,
-            LeaveRequest.status,
-            LeaveRequest.days,
-            Employee.department_id,
-        ).join(Employee, LeaveRequest.employee_id == Employee.id)
+        leave_stmt = (
+            select(
+                LeaveRequest.leave_type,
+                LeaveRequest.status,
+                LeaveRequest.days,
+                Employee.department_id,
+                Department.name.label("department"),
+            )
+            .join(Employee, LeaveRequest.employee_id == Employee.id)
+            .join(Department, Employee.department_id == Department.id)
+        )
         if not user.has_permission("view_all_hr_analytics"):
             if user.has_permission("view_team_hr_analytics") and user.department_id is not None:
                 leave_stmt = leave_stmt.where(Employee.department_id == user.department_id)
@@ -127,8 +132,11 @@ def get_hr_analytics(
                 leave_stmt = leave_stmt.where(LeaveRequest.employee_id == user.employee_id)
         leave_df = pd.read_sql(leave_stmt, session.bind)
 
-    if department_filter and department_filter != "All" and not df.empty:
-        df = df[df["department"] == department_filter]
+    if department_filter and department_filter != "All":
+        if not df.empty:
+            df = df[df["department"] == department_filter]
+        if not leave_df.empty:
+            leave_df = leave_df[leave_df["department"] == department_filter]
 
     include_salary = user.has_permission("view_all_hr_analytics")
     if df.empty:
@@ -162,6 +170,7 @@ def get_hr_analytics(
         )
     )
     by_overtime["attrition_rate_pct"] = ((by_overtime["attrition_count"] / by_overtime["employees"]) * 100.0).round(2)
+    by_overtime["avg_work_life_balance"] = by_overtime["avg_work_life_balance"].round(2)
     by_overtime["overtime_label"] = by_overtime["overtime"].map({True: "OverTime: Yes", False: "OverTime: No"})
 
     leave_summary = (
@@ -455,7 +464,7 @@ def get_customer_insights(
     kpis = {
         "total_tickets": int(len(df)),
         "rated_tickets": int(len(rated)),
-        "avg_csat": round(float(rated.mean()), 2) if not rated.empty else 0.0,
+        "avg_csat": round(float(rated.mean()), 2) if not rated.empty else None,
         "critical_tickets": int((df["ticket_priority"] == "Critical").sum()),
         "closed_tickets": int((df["ticket_status"] == "Closed").sum()),
     }

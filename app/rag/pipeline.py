@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -125,32 +126,134 @@ def parse_document_pages(file_path: Path) -> List[Dict[str, Any]]:
     return pages
 
 
-def infer_document_policy_metadata(filename: str) -> Dict[str, Any]:
-    """Assign default department and RBAC roles based on document conventions."""
-    low = filename.lower()
-    if "confidential" in low or "compensation" in low:
-        return {
-            "department": "Human Resources",
-            "allowed_roles": ["hr", "administrator"],
-        }
-    if "security" in low or "governance" in low:
-        return {
-            "department": "Security & IT",
-            "allowed_roles": list(ALL_ROLES),
-        }
-    if "hr" in low or "leave" in low:
-        return {
-            "department": "Human Resources",
-            "allowed_roles": list(ALL_ROLES),
-        }
-    if "sop" in low or "operations" in low:
-        return {
-            "department": "Operations & Engineering",
-            "allowed_roles": list(ALL_ROLES),
-        }
+LEGACY_REMOVED_DOC_IDS = ("android_guide",)
+RESTRICTED_DEFAULT_ROLES = ["hr", "administrator"]
+SENSITIVE_CONTENT_MARKERS = (
+    "hr eyes only",
+    "strictly confidential",
+    "executive compensation",
+    "retention bonus",
+    "merit salary",
+    "stock option grants",
+    "access level: restricted",
+    "salary hike",
+)
+
+
+def validate_allowed_roles(roles: Sequence[str]) -> List[str]:
+    """Validate explicit RBAC role list; fail closed on empty or unknown roles."""
+    cleaned: List[str] = []
+    unknown: List[str] = []
+    for raw in roles:
+        key = str(raw).strip().lower()
+        if not key:
+            continue
+        if key not in ALL_ROLES:
+            unknown.append(key)
+        elif key not in cleaned:
+            cleaned.append(key)
+    if unknown:
+        raise CopilotError(
+            f"Invalid document RBAC role(s): {unknown}. Allowed values: {list(ALL_ROLES)}"
+        )
+    if not cleaned:
+        raise CopilotError("At least one valid RBAC role must be explicitly assigned to every document.")
+    # Preserve canonical order
+    return [r for r in ALL_ROLES if r in cleaned]
+
+
+def load_permissions_manifest(manifest_path: Optional[Path] = None) -> Dict[str, Any]:
+    """Load explicit document ACL manifest from data/documents/permissions.json."""
+    target = manifest_path or (BASE_DIR / "data" / "documents" / "permissions.json")
+    if not target.exists():
+        return {"default_unlisted_roles": list(RESTRICTED_DEFAULT_ROLES), "documents": {}}
+    try:
+        return json.loads(target.read_text(encoding="utf-8"))
+    except Exception as exc:
+        raise CopilotError(f"Failed to load document permissions manifest '{target}': {exc}") from exc
+
+
+def extract_content_policy_metadata(pages: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    """Inspect extracted document text for explicit headers and sensitivity markers."""
+    combined = "\n".join(str(p.get("text", "")) for p in pages[:3])
+    low = combined.lower()
+
+    dept_match = re.search(r"\*\*Department:\*\*\s*([^\n*]+)", combined, flags=re.IGNORECASE)
+    department = dept_match.group(1).strip() if dept_match else None
+
+    access_match = re.search(r"\*\*Access Level:\*\*\s*([^\n]+)", combined, flags=re.IGNORECASE)
+    declared_roles: Optional[List[str]] = None
+    if access_match:
+        line = access_match.group(1).lower()
+        if "restricted" in line:
+            explicit = [r for r in ALL_ROLES if re.search(rf"\b{r}\b", line)]
+            declared_roles = explicit or list(RESTRICTED_DEFAULT_ROLES)
+        elif "all employees" in line or "public" in line:
+            declared_roles = list(ALL_ROLES)
+
+    if any(marker in low for marker in SENSITIVE_CONTENT_MARKERS):
+        # Content-based sensitivity override blocks accidental public exposure even if filename is renamed
+        if declared_roles is None or "employee" in declared_roles:
+            declared_roles = list(RESTRICTED_DEFAULT_ROLES)
+
     return {
-        "department": "General",
-        "allowed_roles": list(ALL_ROLES),
+        "department": department,
+        "allowed_roles": declared_roles,
+    }
+
+
+def resolve_document_permissions(
+    file_path: Path,
+    pages: Optional[Sequence[Dict[str, Any]]] = None,
+    explicit_department: Optional[str] = None,
+    explicit_roles: Optional[Sequence[str]] = None,
+    manifest_path: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Resolve and validate document permissions without relying solely on filenames.
+
+    Priority order:
+      1. Explicit caller-supplied roles (validated strictly).
+      2. Explicit entry in `data/documents/permissions.json`.
+      3. Parsed document content metadata / sensitivity scan.
+      4. Fail-closed least-privilege default (`hr`, `administrator`).
+    """
+    manifest = load_permissions_manifest(manifest_path)
+    doc_entry = (manifest.get("documents") or {}).get(file_path.name, {})
+    content_meta = extract_content_policy_metadata(pages) if pages else {"department": None, "allowed_roles": None}
+
+    dept = (
+        (explicit_department.strip() if explicit_department and explicit_department.strip() else None)
+        or doc_entry.get("department")
+        or content_meta.get("department")
+        or "General"
+    )
+
+    if explicit_roles is not None:
+        roles = validate_allowed_roles(explicit_roles)
+        source = "explicit"
+    elif doc_entry.get("allowed_roles"):
+        roles = validate_allowed_roles(doc_entry["allowed_roles"])
+        # Even if listed in manifest, never widen a document whose content triggers sensitive markers
+        if content_meta.get("allowed_roles") == list(RESTRICTED_DEFAULT_ROLES) and "employee" in roles:
+            roles = list(RESTRICTED_DEFAULT_ROLES)
+        source = "manifest"
+    elif content_meta.get("allowed_roles"):
+        roles = validate_allowed_roles(content_meta["allowed_roles"])
+        source = "content_policy"
+    else:
+        default_roles = manifest.get("default_unlisted_roles") or RESTRICTED_DEFAULT_ROLES
+        roles = validate_allowed_roles(default_roles)
+        source = "fail_closed_default"
+        logger.warning(
+            "Document '%s' has no explicit ACL or public header; applying fail-closed roles %s.",
+            file_path.name,
+            roles,
+        )
+
+    return {
+        "department": dept,
+        "allowed_roles": roles,
+        "permission_source": source,
     }
 
 
@@ -193,10 +296,15 @@ class PersistentRAGPipeline:
 
         content_hash = compute_file_hash(path)
         doc_id = path.stem.lower().replace(" ", "_")
-        inferred = infer_document_policy_metadata(path.name)
-        dept = department or inferred["department"]
-        roles = [r.lower() for r in (allowed_roles or inferred["allowed_roles"])]
-        roles = [r for r in roles if r in ALL_ROLES] or list(ALL_ROLES)
+        pages = parse_document_pages(path)
+        resolved = resolve_document_permissions(
+            file_path=path,
+            pages=pages,
+            explicit_department=department,
+            explicit_roles=allowed_roles,
+        )
+        dept = resolved["department"]
+        roles = resolved["allowed_roles"]
 
         roles_str = ",".join(roles)
         with get_session(self.settings) as session:
@@ -217,9 +325,10 @@ class PersistentRAGPipeline:
                         "filename": path.name,
                         "status": "skipped_unchanged",
                         "chunk_count": existing.chunk_count,
+                        "allowed_roles": roles,
+                        "permission_source": resolved["permission_source"],
                     }
 
-        pages = parse_document_pages(path)
         splitter = RecursiveCharacterTextSplitter(
             chunk_size=chunk_size or self.settings.rag_chunk_size,
             chunk_overlap=chunk_overlap or self.settings.rag_chunk_overlap,
@@ -283,10 +392,28 @@ class PersistentRAGPipeline:
             "status": "ingested",
             "chunk_count": len(docs),
             "allowed_roles": roles,
+            "permission_source": resolved["permission_source"],
         }
 
+    def purge_stale_chunks(self, doc_ids: Sequence[str] = LEGACY_REMOVED_DOC_IDS) -> int:
+        """Safely remove stale chunks for deprecated/excluded documents without touching others."""
+        removed = 0
+        for legacy_id in doc_ids:
+            deleted = self._delete_doc_chunks(legacy_id)
+            with get_session(self.settings) as session:
+                rec = session.scalar(
+                    select(DocumentRecord).where(DocumentRecord.doc_id == legacy_id)
+                )
+                if rec:
+                    session.delete(rec)
+                    removed += max(deleted, 1)
+                    continue
+            removed += deleted
+        return removed
+
     def ingest_directory(self, directory: Optional[Path] = None) -> List[Dict[str, Any]]:
-        """Ingest all supported documents in a folder incrementally."""
+        """Ingest all supported documents in a folder incrementally after purging legacy docs."""
+        self.purge_stale_chunks()
         target = Path(directory or (BASE_DIR / "data" / "documents"))
         if not target.exists():
             return []

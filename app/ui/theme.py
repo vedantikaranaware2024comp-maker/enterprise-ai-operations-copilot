@@ -79,6 +79,17 @@ ENTERPRISE_CSS = """
         font-variant-numeric: tabular-nums;
     }
 
+    /* Expanders & Tabs */
+    div[data-testid="stExpander"] {
+        background-color: #FFFFFF;
+        border: 1px solid #E2E8F0;
+        border-radius: 6px;
+    }
+    button[data-baseweb="tab"] {
+        font-weight: 600;
+        color: #334155;
+    }
+
     /* Clean Page Headers & Containers */
     .eoc-header {
         border-bottom: 1px solid #E2E8F0;
@@ -156,9 +167,10 @@ def apply_chart_style(
     x_title: str = "",
     y_title: str = "",
     height: int = 360,
+    is_pie: bool = False,
 ) -> go.Figure:
     """Apply consistent enterprise styling to Plotly figures."""
-    fig.update_layout(
+    layout_kwargs = dict(
         title=dict(text=title, font=dict(size=14, color="#0F172A", family="sans-serif"), x=0.0),
         height=height,
         paper_bgcolor="#FFFFFF",
@@ -166,7 +178,9 @@ def apply_chart_style(
         font=dict(color="#334155", size=12),
         margin=dict(t=52, l=18, r=18, b=32),
         legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1.0, title=None),
-        xaxis=dict(title=x_title, showgrid=False, linecolor="#CBD5E1", automargin=True),
-        yaxis=dict(title=y_title, gridcolor="#E2E8F0", zerolinecolor="#CBD5E1", automargin=True),
     )
+    if not is_pie:
+        layout_kwargs["xaxis"] = dict(title=x_title, showgrid=False, linecolor="#CBD5E1", automargin=True)
+        layout_kwargs["yaxis"] = dict(title=y_title, gridcolor="#E2E8F0", zerolinecolor="#CBD5E1", automargin=True)
+    fig.update_layout(**layout_kwargs)
     return fig

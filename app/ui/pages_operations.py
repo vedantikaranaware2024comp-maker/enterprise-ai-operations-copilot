@@ -222,12 +222,14 @@ def render_knowledge_base(user: UserContext, settings: Settings) -> None:
             roles = st.multiselect(
                 "Allowed Roles",
                 ["employee", "manager", "hr", "administrator"],
-                default=["employee", "manager", "hr", "administrator"],
+                default=["hr", "administrator"],
             )
             if uploaded is not None and st.button("Ingest Document"):
                 suffix = Path(uploaded.name).suffix.lower()
                 if suffix not in {".pdf", ".md", ".txt"}:
                     st.error("Unsupported file format.")
+                elif not roles:
+                    st.error("Select at least one authorized role before ingesting a document.")
                 else:
                     safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(uploaded.name).name)
                     with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tf:

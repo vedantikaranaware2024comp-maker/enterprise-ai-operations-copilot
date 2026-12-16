@@ -288,10 +288,11 @@ class LocalFallbackLLMClient(BaseLLMClient):
             sub_tasks = ["rag", "workflow"]
         elif _has_any([
             "leave request", "leave requests", "leave balance", "leave balances",
-            "remaining leave", "apply leave", "apply for casual", "apply for sick",
-            "apply for earned", "request leave", "submit leave", "approve",
+            "remaining leave", "apply leave", "apply for leave", "apply for casual",
+            "apply for sick", "apply for earned", "request leave", "submit leave",
+            "create leave", "create a leave", "submit a leave", "approve",
             "my leave status", "cancel leave",
-        ]):
+        ]) or re.search(r"\b(?:apply|submit|create|request|cancel|check)\b.*\bleave\b", query):
             intent = "workflow"
             sub_tasks = ["workflow"]
         elif _has_any([

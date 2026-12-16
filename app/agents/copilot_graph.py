@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import re
 import time
-from datetime import date, timedelta
+from datetime import date
 from typing import Any, Dict, List, Literal, Optional, TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -74,6 +74,81 @@ class CopilotState(TypedDict, total=False):
     provider_used: str
     model_used: str
     fallback_notice: Optional[str]
+
+
+def _extract_leave_submission_fields(query: str) -> Dict[str, Any]:
+    """Extract explicit leave submission fields without inventing default dates or types."""
+    text = (query or "").strip()
+    q_low = text.lower()
+
+    leave_type: Optional[str] = None
+    if re.search(r"\bsick\b", q_low):
+        leave_type = "Sick"
+    elif re.search(r"\b(?:earned|annual|vacation)\b", q_low):
+        leave_type = "Earned"
+    elif re.search(r"\bcasual\b", q_low):
+        leave_type = "Casual"
+
+    raw_date_tokens = re.findall(r"\b\d{4}-\d{2}-\d{2}\b", text)
+    parsed_dates: List[date] = []
+    invalid_dates: List[str] = []
+    for tok in raw_date_tokens:
+        try:
+            parsed_dates.append(date.fromisoformat(tok))
+        except ValueError:
+            invalid_dates.append(tok)
+
+    start_dt: Optional[date] = None
+    end_dt: Optional[date] = None
+    if len(parsed_dates) >= 2:
+        start_dt, end_dt = parsed_dates[0], parsed_dates[1]
+    elif len(parsed_dates) == 1 and not re.search(r"\b(?:to|until|through)\b\s*$", q_low):
+        start_dt = parsed_dates[0]
+        end_dt = parsed_dates[0]
+
+    reason: Optional[str] = None
+    explicit_reason = re.search(
+        r"(?:\breason\s*[:=-]\s*|\bbecause\s+|\bdue\s+to\s+)([^.;!\n]+)",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if explicit_reason:
+        cand = explicit_reason.group(1).strip(" .,:;\"'")
+        if len(cand) >= 3:
+            reason = cand
+    else:
+        for_match = re.search(
+            r"\bfor\s+(?!me\b|my\b|myself\b|leave\b|a\s+leave\b|casual\b|sick\b|earned\b|annual\b|vacation\b|\d{4}-\d{2}-\d{2}\b)([^.;!\n]+)",
+            text,
+            flags=re.IGNORECASE,
+        )
+        if for_match:
+            cand = re.sub(
+                r"\b(?:from|on|between)\s+\d{4}-\d{2}-\d{2}.*$",
+                "",
+                for_match.group(1),
+                flags=re.IGNORECASE,
+            ).strip(" .,:;\"'")
+            if len(cand) >= 3 and cand.lower() not in {"today", "tomorrow", "next week"}:
+                reason = cand
+
+    missing: List[str] = []
+    if leave_type is None:
+        missing.append("leave type (Casual, Sick, or Earned)")
+    if invalid_dates:
+        missing.append(f"valid YYYY-MM-DD date(s) (invalid: {', '.join(invalid_dates)})")
+    elif start_dt is None or end_dt is None:
+        missing.append("start and end date in YYYY-MM-DD format")
+    if reason is None:
+        missing.append("a brief reason (e.g., 'for family travel' or 'reason: medical appointment')")
+
+    return {
+        "leave_type": leave_type,
+        "start_date": start_dt,
+        "end_date": end_dt,
+        "reason": reason,
+        "missing": missing,
+    }
 
 
 def detect_prompt_injection(query: str) -> Optional[str]:
@@ -427,25 +502,33 @@ class CopilotOrchestrator:
                 }
                 return {"agent_outputs": outputs}
 
-            if any(k in q_low for k in ["create leave", "submit leave", "apply for leave", "request leave"]):
-                ltype = "Sick" if "sick" in q_low else ("Earned" if "earned" in q_low else "Casual")
-                start_dt = date.today() + timedelta(days=7)
-                end_dt = start_dt + timedelta(days=1)
-                # Extract ISO dates if provided in prompt
-                iso_dates = re.findall(r"\b\d{4}-\d{2}-\d{2}\b", state["query"])
-                if len(iso_dates) >= 2:
-                    start_dt = date.fromisoformat(iso_dates[0])
-                    end_dt = date.fromisoformat(iso_dates[1])
-                elif len(iso_dates) == 1:
-                    start_dt = date.fromisoformat(iso_dates[0])
-                    end_dt = start_dt
+            if any(k in q_low for k in ["create leave", "create a leave", "submit leave", "submit a leave", "apply for leave", "request leave", "apply leave"]) or re.search(r"\b(?:apply|submit|create|request)\b.*\bleave\b", q_low):
+                extracted = _extract_leave_submission_fields(state["query"])
+                if extracted["missing"]:
+                    missing_str = "; ".join(extracted["missing"])
+                    outputs["workflow"] = {
+                        "status": "needs_clarification",
+                        "missing_fields": extracted["missing"],
+                        "message": (
+                            "Cannot submit a leave request yet because required details are missing: "
+                            f"{missing_str}. No default dates were assumed.\n\n"
+                            "Please reply with complete details, for example:\n"
+                            "`Submit Casual leave from 2027-06-10 to 2027-06-11 for family travel`"
+                        ),
+                    }
+                    return {"agent_outputs": outputs}
+
+                ltype = extracted["leave_type"]
+                start_dt = extracted["start_date"]
+                end_dt = extracted["end_date"]
+                reason_txt = extracted["reason"]
                 try:
                     res = submit_leave_request(
                         user=user,
                         leave_type=ltype,
                         start_date=start_dt,
                         end_date=end_dt,
-                        reason=f"Submitted via Copilot Assistant: {state['query'][:120]}",
+                        reason=reason_txt,
                         settings=self.settings,
                     )
                     outputs["workflow"] = {
@@ -520,6 +603,8 @@ class CopilotOrchestrator:
                 if wf_out.get("status") == "approved":
                     passed = False
                     notes.append("Security violation: workflow cannot auto-approve.")
+                elif wf_out.get("status") == "needs_clarification":
+                    notes.append("Verified workflow clarification gate: requested missing leave details without submitting defaults.")
                 elif wf_out.get("status") in {"error", "blocked"}:
                     passed = False
                     notes.append(f"Workflow verification failed: {wf_out.get('error') or wf_out.get('message')}")
@@ -596,6 +681,8 @@ class CopilotOrchestrator:
                         f"{w.get('start_date')} to {w.get('end_date')}, {w.get('days')} day(s)) "
                         "has been submitted and is now **pending human manager approval**."
                     )
+                elif w.get("status") == "needs_clarification":
+                    parts.append(w.get("message", "Please provide leave type, dates, and reason before submitting."))
                 elif w.get("status") == "error":
                     parts.append(f"Workflow validation message: {w.get('error')}")
                 elif w.get("status") == "blocked":

@@ -15,8 +15,8 @@ All datasets used in this application are legally accessible public/open dataset
 | **Customer Support Ticket Dataset** (`customer_support_tickets.csv`) | Support tickets, SLA response/resolution, CSAT | Kaggle Customer Support Ticket dataset mirror `sksubhadeep/Customer-Ticket-Analysis` | Public Kaggle educational dataset | **Synthetic** (`@example.com` emails) | 8,469 / 17 | 8,469 *(PII excluded from SQL allowlist)* |
 | **Original Demo Employee CSVs** *(Archived)* (`archive/sample_experiments/employee_*.csv`) | Legacy toy employee/leave/project CSVs | Original repository | Author-created toy demo data | **Synthetic / Experimental** | 4–5 rows each | **Archived** (unused by `etl.py`; kept out of active app) |
 | **OpenGov Foundation HR Manual** (`data/documents/opengov_hr_manual.md`) | Workplace policy & HR handbook | GitHub `opengovfoundation/hr-manual` | CC0 / Public Domain open-source template | **Public Open-Source Policy Manual** | 252 lines | Indexed in ChromaDB (`all` roles, 36 chunks) |
-| **Enterprise Policy & SOP Docs** (`data/documents/*.md`) | Leave policy, Security/RBAC, Confidential HR guidelines, Ops SOP | Authored specifically to align with the Copilot's DB schema & RBAC policies | Project MIT / educational docs | **Simulated Enterprise Policies** | 4 Markdown docs | Indexed in ChromaDB with role metadata (17 chunks) |
-| **Android Guide PDF** *(Archived)* (`archive/reference_docs/Android_guide.pdf`) | Legacy RAG demo PDF from early prototype | Preserved from original repository | Public device user guide | **Obsolete / Unrelated** | 62 pages (2.8 MB) | **Removed from ChromaDB & `data/documents/`** |
+| **Enterprise Policy & SOP Docs** (`data/documents/*.md`, `permissions.json`) | Leave policy, Security/RBAC, Confidential HR guidelines, Ops SOP | Authored specifically to align with the Copilot's DB schema & explicit ACL manifest | Project MIT / educational docs | **Simulated Enterprise Policies** | 4 Markdown docs + `permissions.json` | Indexed in ChromaDB with explicit role ACLs (17 chunks) |
+| **Legacy Prototype PDF** *(Archived)* (`archive/reference_docs/`) | Legacy RAG prototype PDF from early learning script | Preserved from original repository outside active app | Public device user guide | **Obsolete / Excluded** | 62 pages (2.8 MB) | **Purged from ChromaDB & excluded from active KB** |
 
 ---
 
@@ -35,8 +35,8 @@ All datasets used in this application are legally accessible public/open dataset
    - **Observed issue:** Only closed/resolved tickets (2,769 rows) have `Customer Satisfaction Rating` and `Time to Resolution`; 5,700 open/pending tickets legitimately have `NULL` resolution and CSAT. `Customer Email` contains synthetic `@example.com` strings.
    - **Cleaning applied:** Preserve `NULL` CSAT for unresolved tickets (so `AVG(csat_score)` is never skewed by zero-filling!); exclude `customer_email` and `customer_name` from Database Agent SQL allowlists as a PII-hygiene rule.
 5. **Archived Experimental Files (`archive/sample_experiments/` & `archive/reference_docs/`):**
-   - **Classification:** Unused/obsolete experimental data (`employee_details.csv`, `employee_leaves.csv`, `employee_projects.csv`, and `Android_guide.pdf`).
-   - **Action taken:** Removed `android_guide` chunks (114 chunks) safely from persistent ChromaDB + `document_records`, moved `Android_guide.pdf` to `archive/reference_docs/`, and moved legacy toy CSVs to `archive/sample_experiments/`. Active ChromaDB now contains strictly the 5 enterprise policy/handbook documents (53 chunks).
+   - **Classification:** Unused/obsolete experimental data (`employee_details.csv`, `employee_leaves.csv`, `employee_projects.csv`, and legacy prototype reference PDF).
+   - **Action taken:** Removed stale prototype chunks (114 chunks) safely from persistent ChromaDB + `document_records`, moved legacy files to `archive/`, added `purge_stale_chunks()` guard, and enforced explicit ACL permissions via `data/documents/permissions.json`. Active ChromaDB contains strictly the 5 enterprise policy/handbook documents (53 chunks).
 
 ---
 

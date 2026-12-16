@@ -145,11 +145,14 @@ def test_leave_cancellation_and_validation(isolated_settings, user_contexts) -> 
 def test_streamlit_app_renders_login_screen(isolated_settings) -> None:
     from streamlit.testing.v1 import AppTest
     from app.core.config import BASE_DIR
+    from app.ui.theme import ENTERPRISE_CSS
 
     at = AppTest.from_file(str(BASE_DIR / "main.py"), default_timeout=20)
     at.run()
     assert not at.exception
-    assert any("Enterprise AI Operations Copilot" in t.value for t in at.title)
+    assert any("Enterprise AI Operations Copilot" in h.value for h in at.header)
+    assert any(ENTERPRISE_CSS.strip()[:60] in m.value for m in at.markdown)
+    assert any("eoc-header" in m.value for m in at.markdown)
 
 
 def test_streamlit_authenticated_pages_and_assistant(
@@ -220,12 +223,15 @@ def test_streamlit_all_admin_and_analytics_pages_render(
     monkeypatch.setenv("SESSION_SECRET", isolated_settings.session_secret)
     st.cache_resource.clear()
 
+    from app.ui.theme import ENTERPRISE_CSS
+
     admin = user_contexts["administrator"]
     token = create_session_token(admin, settings=isolated_settings)
     at = AppTest.from_file(str(BASE_DIR / "main.py"), default_timeout=25)
     at.session_state["session_token"] = token
     at.run()
     assert not at.exception
+    assert any(ENTERPRISE_CSS.strip()[:60] in m.value for m in at.markdown)
 
     for page_name in [
         "HR & Workforce Analytics",
@@ -242,3 +248,34 @@ def test_streamlit_all_admin_and_analytics_pages_render(
     ]:
         at.sidebar.radio[0].set_value(page_name).run()
         assert not at.exception, f"Exception on page {page_name}: {at.exception}"
+        assert any(ENTERPRISE_CSS.strip()[:60] in m.value for m in at.markdown), f"Theme CSS missing on {page_name}"
+        assert any("eoc-header" in m.value for m in at.markdown), f"Enterprise header missing on {page_name}"
+
+
+def test_chatbot_leave_submission_requires_complete_details(isolated_settings, seeded_rag, user_contexts, mock_llm) -> None:
+    from app.workflows.leave_workflow import list_leave_requests_for_user
+
+    emp = user_contexts["employee"]
+    orch = CopilotOrchestrator(settings=isolated_settings, llm_client=mock_llm, rag_pipeline=seeded_rag)
+    before_count = len(list_leave_requests_for_user(emp, settings=isolated_settings))
+
+    # 1. Incomplete request with no dates/type/reason -> must ask for clarification, NOT invent default dates
+    res_missing = orch.run("Create a leave request for me", emp)
+    assert res_missing["intent"] == "workflow"
+    assert res_missing["verification_passed"] is True
+    assert res_missing["agent_outputs"]["workflow"]["status"] == "needs_clarification"
+    assert len(list_leave_requests_for_user(emp, settings=isolated_settings)) == before_count
+
+    # 2. Has type and dates, missing reason -> must still ask instead of creating partial DB record
+    res_no_reason = orch.run("Submit Casual leave from 2027-07-10 to 2027-07-11", emp)
+    assert res_no_reason["agent_outputs"]["workflow"]["status"] == "needs_clarification"
+    assert len(list_leave_requests_for_user(emp, settings=isolated_settings)) == before_count
+
+    # 3. Complete details -> submits cleanly as pending_approval
+    res_complete = orch.run(
+        "Submit Casual leave from 2027-07-10 to 2027-07-11 for family trip",
+        emp,
+    )
+    assert res_complete["verification_passed"] is True
+    assert res_complete["agent_outputs"]["workflow"]["status"] == "pending_approval"
+    assert len(list_leave_requests_for_user(emp, settings=isolated_settings)) == before_count + 1

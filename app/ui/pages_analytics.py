@@ -199,11 +199,11 @@ def render_project_analytics(user: UserContext, settings: Settings) -> None:
             hole=0.45,
             color_discrete_sequence=ENTERPRISE_PALETTE,
         )
-        apply_chart_style(fig, "Portfolio Distribution by Status")
+        apply_chart_style(fig, "Portfolio Distribution by Status", is_pie=True)
         st.plotly_chart(fig, width="stretch")
     with right:
         if not data["workload"].empty:
-            top_wl = data["workload"].head(12)
+            top_wl = data["workload"].head(12).sort_values("total_allocation_pct", ascending=True)
             fig2 = px.bar(
                 top_wl,
                 x="total_allocation_pct",
@@ -379,7 +379,7 @@ def render_customer_insights(user: UserContext, settings: Settings) -> None:
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Total Tickets", f"{kpis['total_tickets']:,}")
     c2.metric("Rated Tickets", f"{kpis['rated_tickets']:,}")
-    c3.metric("Average CSAT", f"{kpis['avg_csat']} / 5.0")
+    c3.metric("Average CSAT", f"{kpis['avg_csat']} / 5.0" if kpis["avg_csat"] is not None else "N/A")
     c4.metric("Critical Tickets", f"{kpis['critical_tickets']:,}")
 
     l, r = st.columns(2)
@@ -445,10 +445,13 @@ def render_report_center(user: UserContext, settings: Settings) -> None:
     csat_prio = "All"
 
     if report_choice == "HR & Workforce Report":
-        dept_filter = st.selectbox(
-            "Department Filter",
-            ["All", "Research & Development", "Sales", "Human Resources", "Engineering & Operations"],
+        hr_base = get_hr_analytics(user, settings=settings)
+        dept_opts = ["All"] + (
+            sorted(hr_base["by_department"]["department"].unique().tolist())
+            if not hr_base["by_department"].empty
+            else []
         )
+        dept_filter = st.selectbox("Department Filter", dept_opts)
     elif report_choice == "Project Portfolio Report":
         proj_status = st.selectbox(
             "Project Status Filter",

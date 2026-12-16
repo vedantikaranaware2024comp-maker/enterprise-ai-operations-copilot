@@ -13,7 +13,7 @@ Every issue below was observed directly in the repository files, Python checks, 
 | SEC-03 | Legacy `chatbot.py`, `tools.py` | No auth/RBAC | **Resolved:** `bcrypt` + HMAC sessions + server-side RBAC (`app/auth/security.py`). |
 | SEC-04 | Legacy `tools.py` | No ChromaDB RBAC filtering | **Resolved:** Role boolean flags filtered inside Chroma `where` clauses (`app/rag/pipeline.py`). |
 | VER-01 | `app/agents/copilot_graph.py` | Verification Agent previously logged DB/Analytics errors without setting `verification_passed = False` | **Resolved:** Errors, missing SQL/KPIs, and ungrounded inline citations now fail verification (`False`). |
-| RAG-04 | `app/rag/pipeline.py` & `data/documents/` | Unwanted `Android_guide.pdf` (114 chunks) and missing metadata-change re-index check | **Resolved:** Removed `android_guide` from ChromaDB, archived PDF, and verified `allowed_roles`/`department`/chunks before skipping. |
+| RAG-04 | `app/rag/pipeline.py` & `data/documents/` | Legacy prototype PDF (114 chunks) and missing metadata-change re-index check | **Resolved:** Purged legacy prototype chunks from ChromaDB, excluded PDF from active KB, and enforced explicit ACL manifest (`permissions.json`) + content scan before skipping. |
 | AN-01 | `app/analytics/metrics.py` | `get_project_analytics` workload did not filter by `status_filter` | **Resolved:** Resource allocation filtered to matching `proj_df["id"]`. |
 
 ---
@@ -25,7 +25,7 @@ Every issue below was observed directly in the repository files, Python checks, 
 | BUG-01 | `main.py`, `query_gen_app.py`, `query_gen.ipynb` | Hardcode `'employee_db.csv'`, which does not exist in the folder. | `FileNotFoundError` at startup/execution. | Retire obsolete scripts (`Phase 1`) and use normalized DB seeded from verified sample data (`Phase 5`). |
 | BUG-02 | `whatsapp_bot.py` | `from multi_agent import *` references a non-existent module; webhook only echoes `msg[:2] + msg[-2:]`. | `ModuleNotFoundError` on run; no AI functionality. | Retire unused Twilio/WhatsApp skeleton (`Phase 1`). |
 | BUG-03 | `chatbot.py`, `tools.py` | `chatbot.py` calls `query_generator(question)` expecting an answer string, but `tools.query_generator()` returns unexecuted Python code (`result.content`). | Chatbot prints raw Python code instead of answering the question. | Replace with structured Database Agent returning executed results + plain-English explanation (`Phase 4`, `Phase 5`). |
-| BUG-04 | `chatbot.py` | Passes lowercase `'android_guide.pdf'` while the actual file is `'Android_guide.pdf'`. | Works only on case-insensitive Windows; breaks on Linux/Docker. | Store document paths/metadata cleanly in ingestion registry (`Phase 3`). |
+| BUG-04 | `chatbot.py` | Hardcodes mismatched casing for legacy prototype PDF filename. | Works only on case-insensitive Windows; breaks on Linux/Docker. | Store document paths/metadata cleanly in ingestion registry (`Phase 3`). |
 | BUG-05 | `query_generator.py` | Lines 35–36 contain broken string wrap: `df['co\n   lumn']`. | Corrupts prompt instruction sent to LLM. | Replace module in `Phase 5`. |
 | BUG-06 | `first_app.py` | Line 19 accesses `response.text` instead of `response.content`. | Fails at runtime on button click. | Retire unrelated medicine demo (`Phase 1`). |
 | BUG-07 | `multi_agent_code.py` | Empty 0-byte file. | Dead clutter in repo root. | Remove after user approval (`Phase 1`). |

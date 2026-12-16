@@ -21,7 +21,7 @@ This guide summarizes the real engineering decisions, trade-offs, failure modes,
   5. Execute on a driver-level read-only connection (`sqlite3` URI `?mode=ro` or PostgreSQL `SET TRANSACTION READ ONLY`) with a query timeout handler.
 
 ### Q2: How does your RAG pipeline prevent unauthorized document leaks and duplicate ingestion?
-- **Problem in original code:** `tools.py` created an in-memory `chromadb.Client()`, deleted the collection, and re-embedded `Android_guide.pdf` on every single query, with no RBAC metadata.
+- **Problem in original code:** `tools.py` created an in-memory `chromadb.Client()`, deleted the collection, and re-embedded a legacy prototype PDF on every single query, with no RBAC metadata.
 - **Solution (`app/rag/pipeline.py`):**
   1. Uses `chromadb.PersistentClient` stored in `data/storage/chroma/`.
   2. Computes a **SHA-256 content hash** per file and stores it in `document_records`. Unchanged files are skipped on restart; modified files replace only their own `doc_id` chunks.

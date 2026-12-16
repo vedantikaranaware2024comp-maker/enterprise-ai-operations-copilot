@@ -4,11 +4,111 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from app.analytics.metrics import get_executive_kpis, get_hr_analytics, get_project_analytics
+from app.analytics.metrics import (
+    get_customer_insights,
+    get_executive_kpis,
+    get_financial_analytics,
+    get_hr_analytics,
+    get_operations_analytics,
+    get_project_analytics,
+)
 from app.analytics.pdf_report import build_analytics_pdf_report
 from app.core.config import BASE_DIR, Settings, validate_startup_config
 from app.core.logging_utils import redact_secrets
 from app.database.etl import clean_superstore_dataframe
+
+
+def test_dashboard_metrics_match_raw_sqlite_and_filters(isolated_settings, user_contexts) -> None:
+    import sqlite3
+    from datetime import date
+    from app.database.models import CustomerTicket, SalesOrder, SupplyChainShipment
+    from app.database.session import get_session
+
+    admin = user_contexts["administrator"]
+    with get_session(isolated_settings) as session:
+        session.add_all([
+            SalesOrder(
+                order_id="ORD-1", order_date=date(2017, 5, 1), ship_date=date(2017, 5, 3),
+                ship_mode="Standard Class", segment="Corporate", region="West",
+                state="California", city="Los Angeles",
+                category="Technology", sub_category="Phones", product_name="Phone A",
+                sales=1200.0, cost_amount=900.0, profit=300.0, quantity=2, discount=0.1,
+            ),
+            SalesOrder(
+                order_id="ORD-2", order_date=date(2017, 6, 1), ship_date=date(2017, 6, 4),
+                ship_mode="Second Class", segment="Consumer", region="East",
+                state="New York", city="New York",
+                category="Furniture", sub_category="Chairs", product_name="Chair B",
+                sales=800.0, cost_amount=650.0, profit=150.0, quantity=1, discount=0.25,
+            ),
+            SupplyChainShipment(
+                scms_id=88001, project_code="PRJ-SCMS-1", country="India",
+                managed_by="PMO - US", fulfill_via="Direct Drop", shipment_mode="Air",
+                product_group="ARV", sub_classification="Adult", vendor="Vendor A",
+                line_item_quantity=100, line_item_value=5000.0, freight_cost_usd=450.0, delivery_delay_days=-2,
+            ),
+            CustomerTicket(
+                ticket_id=99001, product_purchased="Switch", ticket_type="Technical issue",
+                ticket_subject="Network setup", ticket_status="Closed",
+                ticket_priority="High", ticket_channel="Email", first_response_hours=1.5,
+                resolution_hours=8.0, csat_score=4.0,
+            ),
+        ])
+
+    db_path = isolated_settings.database_url.replace("sqlite:///", "")
+    con = sqlite3.connect(db_path)
+
+    exec_kpis = get_executive_kpis(admin, isolated_settings)
+    emp_count, active_count = con.execute(
+        "SELECT COUNT(*), SUM(CASE WHEN status='Active' THEN 1 ELSE 0 END) FROM employees"
+    ).fetchone()
+    proj_count, budget_sum, expense_sum = con.execute(
+        "SELECT COUNT(*), ROUND(SUM(budget), 2), ROUND(SUM(expense), 2) FROM projects"
+    ).fetchone()
+    rev_sum, profit_sum = con.execute(
+        "SELECT COALESCE(ROUND(SUM(sales), 2), 0.0), COALESCE(ROUND(SUM(profit), 2), 0.0) FROM sales_orders"
+    ).fetchone()
+    ticket_count, avg_csat = con.execute(
+        "SELECT COUNT(*), ROUND(AVG(csat_score), 2) FROM customer_tickets"
+    ).fetchone()
+
+    assert exec_kpis["total_employees"] == emp_count
+    assert exec_kpis["active_employees"] == active_count
+    assert isinstance(exec_kpis["attrition_rate_pct"], float)
+    assert exec_kpis["total_projects"] == proj_count
+    assert exec_kpis["total_revenue"] == rev_sum
+    assert exec_kpis["total_profit"] == profit_sum
+    assert exec_kpis["total_tickets"] == ticket_count
+    assert exec_kpis["avg_csat_score"] == avg_csat
+
+    proj = get_project_analytics(admin, settings=isolated_settings)
+    assert proj["kpis"]["total_budget"] == budget_sum
+    assert proj["kpis"]["total_expense"] == expense_sum
+
+    fin = get_financial_analytics(admin, settings=isolated_settings)
+    assert fin["kpis"]["total_revenue"] == rev_sum
+    assert fin["kpis"]["total_profit"] == profit_sum
+    assert fin["kpis"]["high_discount_orders"] == 1
+
+    ops = get_operations_analytics(admin, settings=isolated_settings)
+    scms_count = con.execute("SELECT COUNT(*) FROM supply_chain_shipments").fetchone()[0]
+    assert ops["kpis"]["total_shipments"] == scms_count
+    assert ops["kpis"]["on_time_delivery_pct"] == 100.0
+
+    csat = get_customer_insights(admin, settings=isolated_settings)
+    assert csat["kpis"]["avg_csat"] == avg_csat
+
+    # Filtering HR analytics by department must also scope leave_summary (not show other departments' leaves)
+    sales_hr = get_hr_analytics(admin, department_filter="Sales", settings=isolated_settings)
+    assert sales_hr["by_department"]["department"].tolist() == ["Sales"]
+    sales_leave_days = con.execute(
+        "SELECT COALESCE(SUM(l.days), 0) FROM leave_requests l "
+        "JOIN employees e ON l.employee_id=e.id "
+        "JOIN departments d ON e.department_id=d.id WHERE d.name='Sales'"
+    ).fetchone()[0]
+    got_leave_days = int(sales_hr["leave_summary"]["total_days"].sum()) if not sales_hr["leave_summary"].empty else 0
+    assert got_leave_days == sales_leave_days
+    con.close()
 
 
 def test_config_detects_placeholder_groq_key(tmp_path: Path) -> None:
